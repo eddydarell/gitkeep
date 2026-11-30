@@ -55,6 +55,7 @@ export function assetForAgent(agent: Agent): string {
     if (role.includes("priest") || role.includes("scribe")) return models.priest;
     return models.farmer;
   }
+  if (agent.parentSessionId) return models.mage;
   const role = `${agent.role} ${agent.name}`.toLowerCase();
   if (role.includes("orchestrat") || role.includes("archmage") || role.includes("king")) return models.king;
   if (role.includes("main") || role.includes("wizard") || role.includes("mage")) return models.mage;

@@ -2,6 +2,8 @@ import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import type { Agent, SetupStatus, Village } from "../src/types.js";
 import { reconciledAgentState } from "./privacy.js";
+import { parseModel, parseTokens } from "./events.js";
+import type { Price } from "./usage.js";
 
 type Dynamic = Record<string, unknown>;
 let client: ReturnType<typeof OpenCode.make> | null = null;
@@ -64,6 +66,8 @@ export async function reconcileVillage(village: Village, directory = village.pat
         previousAgents.find((agent) => agent.sessionId === id)?.state,
       );
       const tokens = record(session.tokens);
+      const parsedTokens = parseTokens(session.tokens);
+      const parentId = str(session.parentID);
       return {
         id: `session-${id}`,
         sessionId: id,
@@ -77,7 +81,10 @@ export async function reconcileVillage(village: Village, directory = village.pat
         branch,
         inputTokens: typeof tokens.input === "number" ? tokens.input : undefined,
         outputTokens: typeof tokens.output === "number" ? tokens.output : undefined,
+        tokens: parsedTokens,
         reportedCostUsd: typeof session.cost === "number" ? session.cost : undefined,
+        model: parseModel(session.model),
+        parentSessionId: parentId || undefined,
         permission: permissionRequest ? {
           requestId: str(permissionRequest.id),
           action: str(permissionRequest.action, "OpenCode action"),
@@ -123,4 +130,30 @@ export async function replyToPermission(sessionID: string, requestID: string, de
     throw new Error("Permission request is no longer pending");
   }
   return client.permission.reply({ sessionID, requestID, decision });
+}
+
+/** Reads per-million-token prices from OpenCode's model list, keyed by provider/model. */
+export async function loadModelPrices(): Promise<Array<{ key: string; price: Price }>> {
+  if (!client) return [];
+  try {
+    const response = await client.model.list();
+    const models = Array.isArray(response.data) ? response.data : [];
+    const result: Array<{ key: string; price: Price }> = [];
+    for (const item of models) {
+      const model = record(item);
+      const tiers = Array.isArray(model.cost) ? model.cost.map(record) : [];
+      const base = tiers.find((tier) => !tier.tier) ?? tiers[0];
+      if (!base) continue;
+      const cache = record(base.cache);
+      const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+      const price: Price = { input: num(base.input), output: num(base.output), cacheRead: num(cache.read), cacheWrite: num(cache.write) };
+      const provider = str(model.providerID);
+      for (const name of [str(model.modelID), str(model.id)]) {
+        if (provider && name) result.push({ key: `${provider}/${name}`, price });
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
 }

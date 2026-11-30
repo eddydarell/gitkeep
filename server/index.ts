@@ -9,8 +9,10 @@ import { dirname, join } from "node:path";
 import { platform } from "node:os";
 import type { Agent, ChronicleEntry, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
-import { createOpenCodeSession, discoverOpenCode, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
-import { safeEventSummary, safeToolName, stateForEvent } from "./privacy.js";
+import { createOpenCodeSession, discoverOpenCode, loadModelPrices, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { safeEventSummary, stateForEvent } from "./privacy.js";
+import { interpretEvent } from "./events.js";
+import { UsageTracker } from "./usage.js";
 
 const execFileAsync = promisify(execFile);
 const app = express();
@@ -51,50 +53,80 @@ function broadcast(payload: unknown) {
   clients.forEach((client) => client.write(line));
 }
 
+const toolCalls = new Map<string, string>();
+let usageTracker: UsageTracker | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function tracker(): Promise<UsageTracker> {
+  if (!usageTracker) usageTracker = new UsageTracker((await readStore()).usage);
+  return usageTracker;
+}
+
+function schedulePersist() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void tracker().then((active) => {
+      active.prune();
+      return updateStore(() => undefined);
+    });
+  }, 2000);
+}
+
+async function refreshPrices() {
+  const active = await tracker();
+  const prices = await loadModelPrices();
+  if (prices.length) active.setPrices(prices);
+}
+
+async function currentSnapshot() {
+  const active = await tracker();
+  return snapshot(setup, agents, currentMode, playbackDelayMs, active.summary());
+}
+
 async function updateAllVillages() {
   const store = await readStore();
+  const active = await tracker();
+  const previousAgents = agents;
   const results = await Promise.all(store.villages.map(async (village) => {
     const listed = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 })
       .catch(() => ({ stdout: `worktree ${village.path}\nbranch refs/heads/${village.branch}` }));
     const requests = listed.stdout.split(/\n\n+/).map((block) => {
       const directory = block.match(/^worktree (.+)$/m)?.[1];
       const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? village.branch;
-      return directory ? reconcileVillage(village, directory, branch, agents) : Promise.resolve([]);
+      return directory ? reconcileVillage(village, directory, branch, previousAgents) : Promise.resolve([]);
     });
     return (await Promise.all(requests)).flat();
   }));
-  agents = results.flat().map((agent) => ({
-    ...agent,
-    toolName: agent.state === "working" ? agents.find((previous) => previous.sessionId === agent.sessionId)?.toolName : undefined,
-  }));
+  agents = results.flat().map((agent) => {
+    const previous = previousAgents.find((item) => item.sessionId === agent.sessionId);
+    if (agent.tokens) active.apply(agent.sessionId, agent.tokens, agent.reportedCostUsd, agent.model ?? previous?.model);
+    const usage = active.session(agent.sessionId);
+    const running = agent.state === "working" || agent.state === "thinking";
+    return {
+      ...agent,
+      model: agent.model ?? previous?.model,
+      estimatedCostUsd: usage ? usage.estimatedUsd : undefined,
+      toolName: agent.state === "working" ? previous?.toolName : undefined,
+      activity: running ? previous?.activity : agent.state === "complete" ? "idle" as const : previous?.activity,
+      lastOutcome: previous?.lastOutcome,
+      lastOutcomeAt: previous?.lastOutcomeAt,
+    };
+  });
+  schedulePersist();
 }
 
 async function pushSnapshot() {
-  broadcast({ type: "snapshot", snapshot: await snapshot(setup, agents, currentMode, playbackDelayMs) });
+  broadcast({ type: "snapshot", snapshot: await currentSnapshot() });
 }
 
 async function handleOpenCodeEvent(input: unknown) {
-  const root = typeof input === "object" && input !== null ? input as Record<string, unknown> : {};
-  const event = root.payload && typeof root.payload === "object" ? root.payload as Record<string, unknown> : root;
-  const type = typeof event.type === "string" ? event.type : "";
-  const props = event.data && typeof event.data === "object"
-    ? event.data as Record<string, unknown>
-    : event.properties && typeof event.properties === "object"
-      ? event.properties as Record<string, unknown>
-      : {};
-  const session = props.session && typeof props.session === "object" ? props.session as Record<string, unknown> : {};
-  const sessionId = typeof props.sessionID === "string" ? props.sessionID : typeof session.id === "string" ? session.id : undefined;
-  if (!sessionId || !type) return;
+  const info = interpretEvent(input, toolCalls);
+  if (!info) return;
+  const { sessionId, type } = info;
   const lookup = agents.find((agent) => agent.sessionId === sessionId);
-  const tool = type.includes("skill.activated") ? "skill"
-    : type.includes("tool.input.started") ? safeToolName(props.name)
-      : type.includes("tool.called") ? safeToolName(props.tool) ?? lookup?.toolName ?? "tool"
-        : undefined;
   const storedVillages = (await readStore()).villages;
-  const eventLocation = typeof event.location === "object" && event.location !== null
-    ? event.location as Record<string, unknown>
-    : {};
-  const eventDirectory = typeof eventLocation.directory === "string" ? eventLocation.directory : undefined;
+  const eventDirectory = info.directory;
   let village = storedVillages.find((item) => item.id === lookup?.villageId)
     ?? storedVillages.find((item) => item.path === lookup?.location || item.path === eventDirectory);
   if (!village && eventDirectory) {
@@ -108,27 +140,57 @@ async function handleOpenCodeEvent(input: unknown) {
     }
   }
   if (!village) return;
-  const state = stateForEvent(type);
-  if (!state) return;
-  if (!lookup && eventDirectory) {
-    agents = [...agents, {
+  if (!lookup && !eventDirectory) return;
+
+  const active = await tracker();
+  if (info.usage) {
+    active.apply(sessionId, info.usage.tokens, info.usage.costUsd, info.model ?? lookup?.model);
+    schedulePersist();
+  }
+  const state = info.state;
+  const nextOutcome = info.outcome ? { lastOutcome: info.outcome, lastOutcomeAt: Date.now() } : {};
+  const usage = active.session(sessionId);
+  const revise = (agent: Agent): Agent => {
+    const nextState = state ?? agent.state;
+    const complete = nextState === "complete";
+    return {
+      ...agent,
+      state: nextState,
+      activity: complete ? "idle" : info.activity ?? agent.activity,
+      toolName: complete ? undefined : info.activity !== undefined ? info.toolName : agent.toolName,
+      permission: state === null || state === "attention" ? agent.permission : undefined,
+      model: info.model ?? agent.model,
+      parentSessionId: info.parentSessionId ?? agent.parentSessionId,
+      role: info.role && agent.role === "Coding agent" ? info.role : agent.role,
+      tokens: info.usage?.tokens ?? agent.tokens,
+      inputTokens: info.usage?.tokens.input ?? agent.inputTokens,
+      outputTokens: info.usage?.tokens.output ?? agent.outputTokens,
+      reportedCostUsd: info.usage?.costUsd ?? agent.reportedCostUsd,
+      estimatedCostUsd: usage ? usage.estimatedUsd : agent.estimatedCostUsd,
+      ...nextOutcome,
+    };
+  };
+  if (!lookup) {
+    const created: Agent = {
       id: `session-${sessionId}`,
       sessionId,
       name: `Agent ${sessionId.slice(0, 6)}`,
       role: "Coding agent",
-      state,
-      toolName: state === "working" ? tool : undefined,
+      state: state ?? "idle",
       kind: "agent",
       color: state === "attention" ? "#c97c5c" : "#8eaa77",
       villageId: village.id,
       location: eventDirectory,
       branch: village.branch,
-    }];
+    };
+    agents = [...agents, revise(created)];
   } else {
-    agents = agents.map((agent) => agent.sessionId === sessionId ? {
-      ...agent, state, toolName: state === "working" ? tool : undefined,
-      permission: state === "attention" ? agent.permission : undefined,
-    } : agent);
+    agents = agents.map((agent) => agent.sessionId === sessionId ? revise(agent) : agent);
+  }
+
+  if (stateForEvent(type) === null || state === null) {
+    await pushSnapshot();
+    return;
   }
   const entry: ChronicleEntry = {
     id: randomUUID(),
@@ -136,7 +198,8 @@ async function handleOpenCodeEvent(input: unknown) {
     sessionId,
     agentName: lookup?.name ?? "Agent",
     state,
-    toolName: tool,
+    toolName: info.toolName,
+    activity: info.activity,
     villageId: village.id,
     summary: safeEventSummary(type),
   };
@@ -160,6 +223,7 @@ async function connectStream() {
   try {
     openCodeStream = await subscribeEvents(handleOpenCodeEvent);
     reconnecting = false;
+    await refreshPrices();
     await updateAllVillages();
     await pushSnapshot();
     openCodeStream.done.catch(async () => {
@@ -225,7 +289,7 @@ async function gitInfo(path: string): Promise<Omit<Village, "id" | "name">> {
 }
 
 app.get("/api/snapshot", async (_req, res) => {
-  res.json(await snapshot(setup, agents, currentMode, playbackDelayMs));
+  res.json(await currentSnapshot());
 });
 
 app.get("/api/events", (_req, res) => {

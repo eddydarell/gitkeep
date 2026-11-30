@@ -1,6 +1,34 @@
 export type AgentState = "thinking" | "working" | "idle" | "attention" | "complete";
 export type EntityKind = "agent" | "villager" | "pet";
 
+export type AgentActivity =
+  | "idle"
+  | "thinking"
+  | "writing"
+  | "reading"
+  | "editing"
+  | "shell"
+  | "web"
+  | "todo"
+  | "skill"
+  | "subagent"
+  | "compacting"
+  | "working"
+  | "permission";
+
+export interface TokenCounts {
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface ModelIdentity {
+  providerID: string;
+  id: string;
+}
+
 export interface GitRemote {
   name: string;
   url: string;
@@ -30,7 +58,16 @@ export interface Agent {
   branch?: string;
   inputTokens?: number;
   outputTokens?: number;
+  tokens?: TokenCounts;
+  /** Cost reported by OpenCode for this session. Never mixed with the estimate. */
   reportedCostUsd?: number;
+  /** Cost estimated by Gitkeep from token counts and model pricing. */
+  estimatedCostUsd?: number;
+  model?: ModelIdentity;
+  parentSessionId?: string;
+  activity?: AgentActivity;
+  lastOutcome?: "success" | "failure";
+  lastOutcomeAt?: number;
   toolName?: string;
   permission?: {
     requestId: string;
@@ -50,8 +87,24 @@ export interface ChronicleEntry {
   agentName: string;
   state: string;
   toolName?: string;
+  activity?: AgentActivity;
   villageId: string;
   summary: string;
+}
+
+export interface UsageTotals {
+  tokens: TokenCounts;
+  reportedUsd: number;
+  estimatedUsd: number;
+}
+
+export interface UsageSummary {
+  /** Totals observed by Gitkeep since the given date, bucketed by local day. */
+  today: UsageTotals;
+  allTime: UsageTotals;
+  trackingSince?: string;
+  /** Models for which no pricing was available, so estimates exclude them. */
+  unpricedModels: string[];
 }
 
 export interface SetupStatus {
@@ -68,6 +121,7 @@ export interface Snapshot {
   villages: Village[];
   agents: Agent[];
   chronicle: ChronicleEntry[];
+  usage?: UsageSummary;
   playbackDelayMs: number;
 }
 

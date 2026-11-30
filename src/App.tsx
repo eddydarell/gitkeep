@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, BookOpen,
-  Check, ChevronDown, CircleHelp, GitBranch, GitFork, Hammer, History,
-  ListFilter, Map, MessageSquare, Moon, MousePointer2, Plus, Radio, Sun, Terminal, Volume2, VolumeX,
-  RefreshCw, Search, Settings2, Shield, Sparkles, Users, X,
+  Activity as ActivityIcon, AlertTriangle, Archive, ArrowUpRight, BookOpen, Brain, Check, ChevronDown, Cog,
+  Coins, Eye, EyeOff, GitBranch, GitFork, Globe, Hammer, History, ListChecks, ListFilter, Map, MessageSquare, Moon,
+  MousePointer2, Moon as MoonIcon, PenLine, Plus, Radio, RefreshCw, Search, Settings2, Shield, ShieldAlert, Sparkles,
+  Sun, Swords, Terminal, Users, Volume2, VolumeX, X,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { mountVillageScene, type SceneHandle, type WildlifeTrigger } from "./scene/VillageScene";
 import { QuestBoard } from "./components/QuestBoard";
+import { HudPanel } from "./components/HudPanel";
+import { CostPanel } from "./components/CostPanel";
 import { villageAudio } from "./scene/VillageAudio";
-import { visibleInVillage } from "./scene/Behavior";
-import type { Agent, ChronicleEntry, Snapshot, Village } from "./types";
+import { visibleInVillage, agentActivity } from "./scene/Behavior";
+import { ACTIVITY_LABEL } from "./scene/agents/poses";
+import { formatDelta, formatTokens, formatUsd, rollup, shortModel, totalTokens } from "./format";
+import type { Agent, AgentActivity, ChronicleEntry, Snapshot, UsageSummary, Village } from "./types";
 
 const DEMO_VILLAGE: Village = {
   id: "demo-village",
@@ -21,23 +26,62 @@ const DEMO_VILLAGE: Village = {
   demo: true,
 };
 
+const MODEL = { providerID: "demo", id: "demo-sonnet" };
 const DEMO_AGENTS: Agent[] = [
-  { id: "demo-ori", name: "Orion", role: "Orchestrator", state: "thinking", sessionId: "demo-main", kind: "agent", color: "#d4ad62" },
-  { id: "demo-vale", name: "Valen", role: "Security reviewer", state: "working", sessionId: "demo-review", kind: "agent", color: "#7892a4" },
-  { id: "demo-pip", name: "Pip", role: "Research scribe", state: "idle", sessionId: "demo-docs", kind: "agent", color: "#b88858" },
+  { id: "demo-ori", name: "Orion", role: "Orchestrator", state: "thinking", activity: "thinking", sessionId: "demo-main", kind: "agent", color: "#d4ad62", model: MODEL },
+  { id: "demo-vale", name: "Valen", role: "Security reviewer", state: "working", activity: "reading", toolName: "read", sessionId: "demo-review", kind: "agent", color: "#7892a4", model: MODEL },
+  { id: "demo-pip", name: "Pip", role: "Research scribe", state: "idle", sessionId: "demo-docs", kind: "agent", color: "#b88858", model: MODEL },
   { id: "npc-mara", name: "Mara", role: "Village baker", state: "idle", sessionId: "npc-mara", kind: "villager", color: "#ba775d", routine: "Preparing the morning bread" },
   { id: "npc-eli", name: "Eli", role: "Town herbalist", state: "idle", sessionId: "npc-eli", kind: "villager", color: "#78916d", routine: "Gathering herbs by the garden" },
   { id: "npc-rowan", name: "Rowan", role: "Village courier", state: "idle", sessionId: "npc-rowan", kind: "villager", color: "#77859a", routine: "Walking the market lane" },
   { id: "npc-ada", name: "Ada", role: "Village gardener", state: "idle", sessionId: "npc-ada", kind: "villager", color: "#a77a61", routine: "Tending the square's flower beds" },
 ];
+const DEMO_APPRENTICE: Agent = {
+  id: "demo-apprentice", name: "Spark", role: "Apprentice", state: "working", activity: "reading", toolName: "grep",
+  sessionId: "demo-child", parentSessionId: "demo-main", kind: "agent", color: "#ff9fd0", model: MODEL,
+};
+
+interface DemoStep { agent: number; state: Agent["state"]; activity?: AgentActivity; tool?: string; summon?: boolean }
+const DEMO_STEPS: DemoStep[] = [
+  { agent: 0, state: "thinking", activity: "thinking" },
+  { agent: 1, state: "working", activity: "reading", tool: "read" },
+  { agent: 0, state: "working", activity: "subagent", tool: "task", summon: true },
+  { agent: 2, state: "working", activity: "writing" },
+  { agent: 1, state: "working", activity: "editing", tool: "edit" },
+  { agent: 0, state: "working", activity: "skill", tool: "skill" },
+  { agent: 2, state: "working", activity: "web", tool: "webfetch" },
+  { agent: 1, state: "working", activity: "shell", tool: "bash" },
+  { agent: 0, state: "working", activity: "todo", tool: "todowrite" },
+  { agent: 2, state: "working", activity: "compacting" },
+  { agent: 1, state: "attention", activity: "permission" },
+  { agent: 1, state: "working", activity: "editing", tool: "write" },
+  { agent: 0, state: "idle" },
+  { agent: 2, state: "idle" },
+];
 
 const DEMO_CHRONICLE: ChronicleEntry[] = [
-  { id: "d1", at: new Date(Date.now() - 75000).toISOString(), agentName: "Orion", state: "thinking", villageId: DEMO_VILLAGE.id, summary: "Orion began a new session" },
-  { id: "d2", at: new Date(Date.now() - 51000).toISOString(), agentName: "Valen", state: "working", toolName: "read", villageId: DEMO_VILLAGE.id, summary: "Valen started a review" },
-  { id: "d3", at: new Date(Date.now() - 22000).toISOString(), agentName: "Pip", state: "idle", toolName: "search", villageId: DEMO_VILLAGE.id, summary: "Pip finished a research step" },
+  { id: "d1", at: new Date(Date.now() - 75000).toISOString(), agentName: "Orion", state: "thinking", activity: "thinking", villageId: DEMO_VILLAGE.id, summary: "Orion began a new session" },
+  { id: "d2", at: new Date(Date.now() - 51000).toISOString(), agentName: "Valen", state: "working", activity: "reading", toolName: "read", villageId: DEMO_VILLAGE.id, summary: "Valen started a review" },
+  { id: "d3", at: new Date(Date.now() - 22000).toISOString(), agentName: "Pip", state: "idle", activity: "idle", villageId: DEMO_VILLAGE.id, summary: "Pip finished a research step" },
 ];
 
 const API = "/api";
+const PANEL_KEY = "gitkeep-panels";
+const ACTIVITY_ICONS: Record<AgentActivity, LucideIcon> = {
+  idle: MoonIcon, thinking: Brain, writing: PenLine, reading: BookOpen, editing: Hammer, shell: Terminal, web: Globe,
+  todo: ListChecks, skill: Sparkles, subagent: GitFork, compacting: Archive, working: Cog, permission: ShieldAlert,
+};
+
+interface PanelState { agents: boolean; chronicle: boolean; dock: boolean; hidden: boolean }
+const DEFAULT_PANELS: PanelState = { agents: true, chronicle: true, dock: true, hidden: false };
+
+function loadPanels(): PanelState {
+  try {
+    return { ...DEFAULT_PANELS, ...(JSON.parse(window.localStorage.getItem(PANEL_KEY) ?? "{}") as Partial<PanelState>) };
+  } catch {
+    return DEFAULT_PANELS;
+  }
+}
 
 function formatTime(value: string) {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
@@ -49,23 +93,29 @@ function stateLabel(state: string) {
 
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const labelsRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<SceneHandle | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [demoAgents, setDemoAgents] = useState(DEMO_AGENTS);
+  const [demoApprentice, setDemoApprentice] = useState(false);
   const [demoChronicle, setDemoChronicle] = useState(DEMO_CHRONICLE);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeVillageId, setActiveVillageId] = useState<string | null>(null);
   const [mode, setMode] = useState<"overview" | "follow">("overview");
-  const [activeTab, setActiveTab] = useState<"village" | "history">("village");
   const [showSetup, setShowSetup] = useState(false);
   const [repoPath, setRepoPath] = useState("");
   const [search, setSearch] = useState("");
+  const [eventFilter, setEventFilter] = useState<"all" | "working" | "attention" | "complete">("all");
   const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [sceneReady, setSceneReady] = useState(false);
   const [error, setError] = useState("");
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [showQuestBoard, setShowQuestBoard] = useState(false);
   const [openingCli, setOpeningCli] = useState(false);
-  const [worldThreat, setWorldThreat] = useState(false);
+  const [worldThreat, setWorldThreat] = useState<"bear" | "dragon" | null>(null);
+  const [showEncounters, setShowEncounters] = useState(false);
+  const [panels, setPanels] = useState<PanelState>(loadPanels);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     typeof window !== "undefined" && window.localStorage.getItem("gitkeep-theme") === "light" ? "light" : "dark",
   );
@@ -78,8 +128,7 @@ function App() {
     try {
       const response = await fetch(`${API}/snapshot`);
       if (!response.ok) throw new Error("Could not load Gitkeep status");
-      const data = (await response.json()) as Snapshot;
-      setSnapshot(data);
+      setSnapshot((await response.json()) as Snapshot);
       setError("");
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : "Bridge unavailable");
@@ -109,16 +158,13 @@ function App() {
   }, [loadSnapshot]);
 
   const modeIsDemo = snapshot?.mode !== "live";
-  const villages = useMemo(() => {
-    const live = snapshot?.villages ?? [];
-    return [DEMO_VILLAGE, ...live.filter((village) => !village.demo)];
-  }, [snapshot?.villages]);
+  const villages = useMemo(() => [DEMO_VILLAGE, ...(snapshot?.villages ?? []).filter((village) => !village.demo)], [snapshot?.villages]);
   const selectedVillage = villages.find((v) => v.id === activeVillageId) ?? villages.find((v) => v.demo) ?? villages[0] ?? DEMO_VILLAGE;
   const selectedVillageRef = useRef(selectedVillage);
   selectedVillageRef.current = selectedVillage;
   const isDemoVillage = modeIsDemo || selectedVillage.demo === true;
   const agents = useMemo(() => {
-    if (modeIsDemo || selectedVillage.demo) return demoAgents.filter(visibleInVillage);
+    if (modeIsDemo || selectedVillage.demo) return [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])].filter(visibleInVillage);
     const monitored = (snapshot?.agents ?? []).filter((agent) => visibleInVillage(agent) && (agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path)));
     const residents = DEMO_AGENTS.filter((agent) => agent.kind === "villager").map((agent) => ({
       ...agent,
@@ -127,62 +173,94 @@ function App() {
       villageId: selectedVillage.id,
     }));
     return [...monitored, ...residents];
-  }, [demoAgents, modeIsDemo, selectedVillage, snapshot?.agents]);
+  }, [demoAgents, demoApprentice, modeIsDemo, selectedVillage, snapshot?.agents]);
   const chronicle = useMemo(() => {
     if (modeIsDemo || selectedVillage.demo) return demoChronicle;
     return (snapshot?.chronicle ?? []).filter((entry) => entry.villageId === selectedVillage.id);
   }, [demoChronicle, modeIsDemo, selectedVillage, snapshot?.chronicle]);
+  const party = useMemo(() => agents.filter((agent) => agent.kind === "agent"), [agents]);
   const selectedAgent = agents.find((agent) => agent.id === selectedId);
-  const knownTokenAgents = agents.filter((agent) => agent.inputTokens !== undefined || agent.outputTokens !== undefined).length;
-  const tokenTotal = agents.reduce((sum, agent) => sum + (agent.inputTokens ?? 0) + (agent.outputTokens ?? 0), 0);
-  const reportedCosts = agents.flatMap((agent) => agent.reportedCostUsd === undefined ? [] : [agent.reportedCostUsd]);
+  const costs = useMemo(() => rollup(agents), [agents]);
+  const usage: UsageSummary | undefined = useMemo(() => {
+    if (!(modeIsDemo || selectedVillage.demo)) return snapshot?.usage;
+    return {
+      today: { tokens: costs.tokens, reportedUsd: costs.reportedUsd, estimatedUsd: costs.estimatedUsd },
+      allTime: { tokens: costs.tokens, reportedUsd: costs.reportedUsd, estimatedUsd: costs.estimatedUsd },
+      unpricedModels: [],
+    };
+  }, [costs, modeIsDemo, selectedVillage.demo, snapshot?.usage]);
   const globalAttention = (snapshot?.agents ?? []).filter((agent) => agent.state === "attention");
   const latestFailure = chronicle.findIndex((entry) => /execution failed|tool failed/i.test(entry.summary));
   const latestSuccess = chronicle.findIndex((entry) => /execution succeeded|tool success/i.test(entry.summary));
-  const underAttack = worldThreat || (latestFailure >= 0 && (latestSuccess < 0 || latestFailure < latestSuccess));
-  const canTriggerEncounters = Boolean(selectedVillage.demo) || agents.every((agent) => agent.kind !== "agent");
+  const underAttack = worldThreat !== null || (latestFailure >= 0 && (latestSuccess < 0 || latestFailure < latestSuccess));
+  const canTriggerEncounters = Boolean(selectedVillage.demo) || party.length === 0;
+  const attentionCount = agents.filter((agent) => agent.state === "attention").length;
+  const workingCount = party.filter((agent) => agent.state === "working").length;
 
   useEffect(() => {
     if (!selectedVillage.demo) return;
-    const states: Agent["state"][] = ["thinking", "working", "working", "idle", "complete"];
     let tick = 0;
     const timer = window.setInterval(() => {
+      const step = DEMO_STEPS[tick % DEMO_STEPS.length];
       tick += 1;
-      const agent = DEMO_AGENTS[tick % 3];
-      const state = states[tick % states.length];
+      const agent = DEMO_AGENTS[step.agent];
+      const at = Date.now();
       const event: ChronicleEntry = {
-        id: `demo-${Date.now()}`,
-        at: new Date().toISOString(),
+        id: `demo-${at}`,
+        at: new Date(at).toISOString(),
         sessionId: agent.sessionId,
         agentName: agent.name,
-        state,
-        toolName: state === "working" ? (tick % 2 ? "read" : "search") : undefined,
+        state: step.state,
+        activity: step.activity,
+        toolName: step.tool,
         villageId: DEMO_VILLAGE.id,
-        summary: state === "working" ? `${agent.name} is working through a task` : state === "thinking" ? `${agent.name} is considering the next step` : state === "complete" ? `${agent.name} finished their work` : `${agent.name} completed a step`,
+        summary: step.state === "working" ? `${agent.name} is ${ACTIVITY_LABEL[step.activity ?? "working"].toLowerCase()}` : step.state === "thinking" ? `${agent.name} is considering the next step` : step.state === "attention" ? `${agent.name} is asking for permission` : `${agent.name} completed a step`,
       };
-      setDemoAgents((current) => current.map((item) => item.id === agent.id ? { ...item, state, toolName: event.toolName } : item));
+      setDemoAgents((current) => current.map((item) => {
+        if (item.id !== agent.id) return item;
+        const spent = step.state === "working" || step.state === "thinking";
+        const tokens = item.tokens ?? { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+        const grown = spent ? {
+          input: tokens.input + 1800 + Math.floor(Math.random() * 2600),
+          output: tokens.output + 240 + Math.floor(Math.random() * 520),
+          reasoning: tokens.reasoning + (step.state === "thinking" ? 900 : 120),
+          cacheRead: tokens.cacheRead + 5200 + Math.floor(Math.random() * 6000),
+          cacheWrite: tokens.cacheWrite + 400,
+        } : tokens;
+        const reported = (item.reportedCostUsd ?? 0) + (spent ? 0.004 + Math.random() * 0.012 : 0);
+        return {
+          ...item, state: step.state, activity: step.activity, toolName: step.tool, tokens: grown,
+          inputTokens: grown.input, outputTokens: grown.output,
+          reportedCostUsd: reported, estimatedCostUsd: reported * (1.02 + Math.random() * 0.08),
+          lastOutcome: spent ? "success" as const : item.lastOutcome, lastOutcomeAt: spent ? at : item.lastOutcomeAt,
+        };
+      }));
+      if (step.summon) setDemoApprentice(true);
+      else if (tick % DEMO_STEPS.length === 6) setDemoApprentice(false);
       setDemoChronicle((current) => [event, ...current].slice(0, 250));
-    }, 6500);
+    }, 4800);
     return () => window.clearInterval(timer);
   }, [modeIsDemo, selectedVillage.demo]);
 
   useEffect(() => {
-    if (!canvasRef.current) return;
-    const scene = mountVillageScene(canvasRef.current, (id) => {
-      if (id === "quest-board") {
-        if (selectedVillageRef.current.demo) {
-          setError("Add or select a live repository to open its Quest Board.");
-        } else {
-          setShowQuestBoard(true);
+    if (!canvasRef.current || !labelsRef.current) return;
+    const scene = mountVillageScene(canvasRef.current, labelsRef.current, {
+      onSelect: (id) => {
+        if (id === "quest-board") {
+          if (selectedVillageRef.current.demo) setError("Add or select a live repository to open its Quest Board.");
+          else setShowQuestBoard(true);
+          window.setTimeout(() => setError(""), 3500);
+          return;
         }
-        window.setTimeout(() => setError(""), 3500);
-        return;
-      }
-      setSelectedId(id);
-      setMode("follow");
-    }, (active) => {
-      setWorldThreat(active);
-      if (active) villageAudio.play("attack");
+        setSelectedId(id);
+        setMode("follow");
+      },
+      onThreatChange: (active, kind) => {
+        setWorldThreat(active ? kind : null);
+        if (active) villageAudio.play("attack");
+      },
+      onProgress: (fraction) => setProgress(fraction),
+      onReady: () => setSceneReady(true),
     });
     sceneRef.current = scene;
     const observer = new ResizeObserver(() => scene.resize());
@@ -198,19 +276,13 @@ function App() {
   useEffect(() => {
     sceneRef.current?.update(agents, selectedId, mode, underAttack);
   }, [agents, selectedId, mode, underAttack]);
-
-  useEffect(() => {
-    sceneRef.current?.setPlaybackSpeed(playbackSpeed);
-  }, [playbackSpeed]);
-
-  useEffect(() => {
-    villageAudio.setVolume(soundVolume);
-  }, [soundVolume]);
-
+  useEffect(() => { sceneRef.current?.setPlaybackSpeed(playbackSpeed); }, [playbackSpeed]);
+  useEffect(() => { villageAudio.setVolume(soundVolume); }, [soundVolume]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("gitkeep-theme", theme);
   }, [theme]);
+  useEffect(() => { window.localStorage.setItem(PANEL_KEY, JSON.stringify(panels)); }, [panels]);
 
   useEffect(() => {
     const latest = chronicle[0];
@@ -221,6 +293,26 @@ function App() {
     else if (latest.summary.includes("execution succeeded")) villageAudio.play("complete");
     else if (latest.state === "working") villageAudio.play("spawn");
   }, [chronicle]);
+
+  const togglePanel = useCallback((key: keyof PanelState) => setPanels((current) => ({ ...current, [key]: !current[key] })), []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "h" || event.key === "H") togglePanel("hidden");
+      else if (event.key === "Escape") { setSelectedId(null); setShowEncounters(false); setMode("overview"); }
+      else if (event.key === "o" || event.key === "O") setMode("overview");
+      else if ((event.key === "f" || event.key === "F") && selectedId) setMode("follow");
+      else if (/^[1-9]$/.test(event.key)) {
+        const target = party[Number(event.key) - 1];
+        if (target) { setSelectedId(target.id); setMode("follow"); }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [party, selectedId, togglePanel]);
 
   const connectOpenCode = async () => {
     const response = await fetch(`${API}/opencode/start`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}" });
@@ -236,9 +328,7 @@ function App() {
     setOpeningCli(true);
     try {
       const response = await fetch(`${API}/repositories/${encodeURIComponent(selectedVillage.id)}/open-cli`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
-        body: "{}",
+        method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}",
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Could not open OpenCode CLI");
@@ -257,6 +347,7 @@ function App() {
   };
 
   const triggerEncounter = (trigger: WildlifeTrigger) => {
+    setShowEncounters(false);
     if (!canTriggerEncounters) {
       setError("Encounters are available when the selected realm has no active OpenCode sessions.");
       return;
@@ -268,8 +359,7 @@ function App() {
     }
     setWildlifeEncounterStatus(`${trigger === "rabbits" ? "Hares" : trigger} arrived`);
     window.setTimeout(() => setWildlifeEncounterStatus(""), 4500);
-    if (trigger === "bear" || trigger === "dragon") villageAudio.play("attack");
-    else villageAudio.play("spawn");
+    villageAudio.play(trigger === "bear" || trigger === "dragon" ? "attack" : "spawn");
   };
 
   const answerPermission = async (agent: Agent, decision: "once" | "always" | "reject") => {
@@ -294,9 +384,7 @@ function App() {
     setError("");
     try {
       const response = await fetch(`${API}/repositories`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
-        body: JSON.stringify({ path: repoPath }),
+        method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ path: repoPath }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Could not add repository");
@@ -310,145 +398,203 @@ function App() {
   };
 
   const filteredChronicle = chronicle.filter((entry) =>
+    (eventFilter === "all" || (eventFilter === "working" ? entry.state === "working" || entry.state === "thinking" : entry.state === eventFilter)) &&
     `${entry.agentName} ${entry.state} ${entry.toolName ?? ""} ${entry.summary}`.toLowerCase().includes(search.toLowerCase()),
   );
-  const attentionCount = agents.filter((agent) => agent.state === "attention").length;
+  const follow = (agent: Agent) => { setSelectedId(agent.id); setMode("follow"); };
+  const children = (agent: Agent) => party.filter((other) => other.parentSessionId === agent.sessionId);
+  const roots = party.filter((agent) => !agent.parentSessionId || !party.some((other) => other.sessionId === agent.parentSessionId));
+  const hidden = panels.hidden;
+  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : "Peaceful";
+  const selectedKids = selectedAgent ? children(selectedAgent) : [];
+  const selectedRollup = selectedAgent ? rollup([selectedAgent, ...selectedKids]) : null;
+  const selectedChronicle = selectedAgent ? chronicle.filter((entry) => entry.sessionId === selectedAgent.sessionId).slice(0, 6) : [];
+
+  const renderActivity = (agent: Agent) => {
+    const activity = agentActivity(agent);
+    const Icon = ACTIVITY_ICONS[activity];
+    return <span className={`activity-chip tone-${activity}`}><Icon size={11} />{ACTIVITY_LABEL[activity]}</span>;
+  };
+
+  const renderAgentRow = (agent: Agent, nested = false) => {
+    const cost = agent.reportedCostUsd ?? agent.estimatedCostUsd;
+    return (
+      <div key={agent.id} className={nested ? "agent-nested" : undefined}>
+        <button className={`agent-row ${selectedId === agent.id ? "selected" : ""}`} onClick={() => follow(agent)}>
+          <span className="agent-swatch" style={{ background: agent.color }} />
+          <span className="agent-copy">
+            <strong>{agent.name}</strong>
+            <small>{nested ? "Apprentice" : agent.role}{agent.model ? ` · ${shortModel(agent.model)}` : ""}</small>
+          </span>
+          <span className="agent-meta">{renderActivity(agent)}{cost !== undefined && <small>{formatUsd(cost)}</small>}</span>
+        </button>
+        {children(agent).map((child) => renderAgentRow(child, true))}
+      </div>
+    );
+  };
 
   return (
-    <main className="app-shell">
-      <aside className="rail">
-        <div className="brand-mark"><Sparkles size={18} /></div>
-        <button className={`rail-button ${activeTab === "village" ? "active" : ""}`} title="Village" onClick={() => setActiveTab("village")}><Map size={18} /></button>
-        <button className={`rail-button ${activeTab === "history" ? "active" : ""}`} title="Chronicle" onClick={() => setActiveTab("history")}><History size={18} /></button>
-        <div className="rail-spacer" />
-        <button className="rail-button" title="Setup and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={18} /></button>
-        <div className="profile-dot">G</div>
-      </aside>
+    <main className={`stage ${hidden ? "hud-hidden" : ""} ${worldThreat ? "threat" : ""}`}>
+      <canvas ref={canvasRef} className="village-canvas" aria-label="Interactive 3D village" />
+      <div ref={labelsRef} className="scene-labels" aria-hidden="true" />
+      <div className="scene-vignette" />
+      {worldThreat && <div className="threat-banner"><Swords size={14} />{worldThreat === "dragon" ? "A dragon attacks the village" : "A bear is in the village"}<span>Guards are responding</span></div>}
 
-      <section className="workspace">
-        <header className="topbar">
-            <div className="crumb"><span className="crumb-muted">REALMS</span><span className="crumb-sep">/</span><select className="realm-select" aria-label="Select village" value={selectedVillage.id} onChange={(event) => { setActiveVillageId(event.target.value); setSelectedId(null); }}><option value={DEMO_VILLAGE.id}>{DEMO_VILLAGE.name}</option>{villages.filter((village) => !village.demo).map((village) => <option value={village.id} key={village.id}>{village.name}</option>)}</select><ChevronDown size={14} /></div>
-          <div className="top-actions">
-            {globalAttention.length > 0 && <button className="permission-pill" onClick={() => {
-              const pendingAgent = globalAttention[0];
-              const targetVillage = villages.find((village) => village.id === pendingAgent.villageId || village.path === pendingAgent.location);
-              if (targetVillage) setActiveVillageId(targetVillage.id);
-              setSelectedId(pendingAgent.id);
-              setMode("follow");
-            }}><AlertTriangle size={13} />{globalAttention.length} permission {globalAttention.length === 1 ? "request" : "requests"}</button>}
-            <span className={`connection-pill ${isDemoVillage ? "demo-pill" : snapshot?.setup.opencode === "connected" ? "live-pill" : "offline-pill"}`}><span className="live-dot" />{isDemoVillage ? "DEMO REALM" : snapshot?.setup.opencode === "connected" ? "LIVE CONNECTION" : "SERVICE OFFLINE"}</span>
-            <button className={`icon-button sound-button ${soundEnabled ? "sound-on" : ""}`} aria-label={soundEnabled ? "Mute village audio" : "Enable village audio"} title={soundEnabled ? "Mute village audio" : "Enable village audio"} onClick={() => void toggleAudio()}>{soundEnabled ? <Volume2 size={17} /> : <VolumeX size={17} />}</button>
-            <button className="icon-button" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
-            <button className="icon-button" aria-label="Open setup" onClick={() => setShowSetup(true)}><CircleHelp size={17} /></button>
-            <button className="icon-button" aria-label="Refresh" onClick={() => void loadSnapshot()}><RefreshCw size={16} /></button>
+      <header className="hud-top">
+        <div className="hud-pill brand-pill">
+          <span className="brand-mark"><Sparkles size={16} /></span>
+          <div className="realm-block">
+            <span className="micro-label">REALM</span>
+            <div className="realm-pick">
+              <select className="realm-select" aria-label="Select village" value={selectedVillage.id} onChange={(event) => { setActiveVillageId(event.target.value); setSelectedId(null); }}>
+                <option value={DEMO_VILLAGE.id}>{DEMO_VILLAGE.name}</option>
+                {villages.filter((village) => !village.demo).map((village) => <option value={village.id} key={village.id}>{village.name}</option>)}
+              </select>
+              <ChevronDown size={13} />
+            </div>
           </div>
-        </header>
+          <span className="repo-meta"><GitBranch size={12} />{selectedVillage.branch}{selectedVillage.dirty && <span className="dirty-tag">UNCOMMITTED</span>}</span>
+        </div>
+        <div className="hud-pill top-actions">
+          {globalAttention.length > 0 && <button className="permission-pill" onClick={() => {
+            const pending = globalAttention[0];
+            const target = villages.find((village) => village.id === pending.villageId || village.path === pending.location);
+            if (target) setActiveVillageId(target.id);
+            setSelectedId(pending.id);
+            setMode("follow");
+          }}><AlertTriangle size={13} />{globalAttention.length} permission {globalAttention.length === 1 ? "request" : "requests"}</button>}
+          <span className={`connection-pill ${isDemoVillage ? "demo-pill" : snapshot?.setup.opencode === "connected" ? "live-pill" : "offline-pill"}`}><span className="live-dot" />{isDemoVillage ? "DEMO" : snapshot?.setup.opencode === "connected" ? "LIVE" : "OFFLINE"}</span>
+          {!selectedVillage.demo && <>
+            <button className="subtle-button" disabled={openingCli} onClick={() => void openInOpenCodeCli()} title="Open in OpenCode CLI"><Terminal size={14} /><span>CLI</span></button>
+            <button className="subtle-button quest-launch" onClick={() => setShowQuestBoard(true)} title="Quest Board"><BookOpen size={14} /><span>Quests</span></button>
+          </>}
+          <button className="subtle-button" onClick={() => setShowSetup(true)} title="Add realm"><Plus size={14} /><span>Realm</span></button>
+          <span className="top-divider" />
+          <button className={`icon-button ${soundEnabled ? "sound-on" : ""}`} aria-label={soundEnabled ? "Mute village audio" : "Enable village audio"} title={soundEnabled ? "Mute" : "Enable sound"} onClick={() => void toggleAudio()}>{soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
+          <button className="icon-button" aria-label="Toggle theme" title="Toggle theme" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
+          <button className="icon-button" aria-label="Setup" title="Setup and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={16} /></button>
+          <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void loadSnapshot()}><RefreshCw size={15} /></button>
+          <button className="icon-button focus-toggle" aria-label="Hide interface" title="Hide interface (H)" onClick={() => togglePanel("hidden")}><EyeOff size={16} /></button>
+        </div>
+      </header>
 
-        <div className="content">
-          <section className="left-column">
-            <div className="realm-heading">
-              <div>
-                <div className="eyebrow">YOUR WORK, MADE VISIBLE</div>
-                <h1>{selectedVillage.name}</h1>
-                <div className="repo-meta"><GitBranch size={14} />{selectedVillage.branch}<span className="meta-divider" />{selectedVillage.remote ?? "Local repository"}{selectedVillage.dirty && <span className="dirty-tag">UNCOMMITTED CHANGES</span>}</div>
-              </div>
-              <div className="heading-actions">{!selectedVillage.demo && <><button className="subtle-button" disabled={openingCli} onClick={() => void openInOpenCodeCli()}><Terminal size={15} />{openingCli ? "Opening…" : "Open in CLI"}</button><button className="subtle-button quest-launch" onClick={() => setShowQuestBoard(true)}><BookOpen size={15} /> Quest Board</button></>}<button className="subtle-button" onClick={() => setShowSetup(true)}><Plus size={15} /> Add realm</button></div>
-            </div>
+      <button className="reveal-button" onClick={() => togglePanel("hidden")} title="Show interface (H)" aria-label="Show interface"><Eye size={16} /><span>Show interface</span></button>
 
-            <div className="scene-frame">
-              <canvas ref={canvasRef} className="village-canvas" aria-label="Interactive 3D village" />
-              <div className="scene-vignette" />
-              <div className="scene-topline">
-                <div className="status-card"><span className="status-icon"><Activity size={14} /></span><div><span className="micro-label">VILLAGE STATE</span><strong>{attentionCount ? "Needs attention" : underAttack ? "Under attack" : agents.some((agent) => agent.state === "working") ? "Quest active" : "Peaceful"}</strong></div></div>
-                <div className="population-card"><Users size={15} /><strong>{agents.filter((agent) => agent.kind === "agent").length}</strong><span>agents</span><i />{agents.filter((agent) => agent.kind !== "agent").length}<span>locals</span></div>
+      <div className="hud-left-stack">
+        <HudPanel title="Agents" eyebrow="THE PARTY" side="left" icon={<Users size={15} />} badge={party.length} collapsed={!panels.agents} onToggle={() => togglePanel("agents")}>
+          {party.length ? <div className="agent-list">{roots.map((agent) => renderAgentRow(agent))}</div> : (
+            <div className="empty-state"><Users size={20} /><strong>No agents yet</strong><span>Start an OpenCode session in this repository and an agent will walk out of the guildhall.</span></div>
+          )}
+          <div className="legend"><span><i className="swatch agent" />Agents glow with a ring and beam</span><span><i className="swatch npc" />Villagers are plain</span></div>
+        </HudPanel>
+      </div>
+
+      <div className="hud-right-stack">
+        {selectedAgent && (
+          <section className="hud-panel inspector" aria-label="Character inspector">
+            <header className="hud-panel-head">
+              <div className={`portrait ${selectedAgent.kind}`} style={{ "--portrait-color": selectedAgent.color } as React.CSSProperties}>
+                {selectedAgent.kind === "pet" ? "🐕" : selectedAgent.kind === "villager" ? "♟" : "✦"}
+                <span className={`portrait-status ${selectedAgent.state}`} />
               </div>
-              <div className="wildlife-controls" aria-label="Wildlife encounter controls">
-                <span>{wildlifeEncounterStatus || "ENCOUNTERS"}</span>
-                {(["bear", "dragon", "rabbits", "rats"] as WildlifeTrigger[]).map((trigger) => (
-                  <button key={trigger} disabled={!canTriggerEncounters} title={canTriggerEncounters ? `Trigger ${trigger} encounter` : "Wait until this realm has no active OpenCode sessions"} onClick={() => triggerEncounter(trigger)}>
-                    {trigger === "rabbits" ? "Hares" : trigger === "rats" ? "Rats" : trigger === "bear" ? "Bear" : "Dragon"}
-                  </button>
-                ))}
+              <div className="hud-panel-title"><span className="micro-label">{selectedAgent.parentSessionId ? "APPRENTICE" : selectedAgent.kind === "agent" ? "AGENT" : "VILLAGER"}</span><h2>{selectedAgent.name}</h2></div>
+              <button className="hud-collapse" onClick={() => { setSelectedId(null); setMode("overview"); }} aria-label="Close inspector"><X size={15} /></button>
+            </header>
+            <div className="hud-panel-body inspector-body">
+              <p className="inspector-role">{selectedAgent.role}{selectedAgent.model ? ` · ${shortModel(selectedAgent.model)}` : ""}</p>
+              {selectedAgent.kind === "agent" && <div className={`state-banner tone-${agentActivity(selectedAgent)}`}><span className="state-pulse" />{ACTIVITY_LABEL[agentActivity(selectedAgent)]}{selectedAgent.toolName ? <code>{selectedAgent.toolName}</code> : null}</div>}
+              {selectedAgent.permission && <div className="permission-detail"><span className="inspector-label">OPENCODE PERMISSION REQUEST</span><strong>{selectedAgent.permission.action}</strong>{selectedAgent.permission.message && <p>{selectedAgent.permission.message}</p>}{selectedAgent.permission.resources.length > 0 && <code>{selectedAgent.permission.resources.slice(0, 3).join(", ")}</code>}<div className="permission-actions"><button onClick={() => void answerPermission(selectedAgent, "once")}>Allow once</button><button onClick={() => void answerPermission(selectedAgent, "reject")}>Deny</button><button onClick={() => void answerPermission(selectedAgent, "always")}>Always allow…</button></div></div>}
+              <div className="inspector-section"><span className="inspector-label">DETAILS</span>
+                <div className="detail-row"><span>Session</span><code>{selectedAgent.kind === "agent" ? selectedAgent.sessionId.slice(0, 18) : "Ambient NPC"}</code></div>
+                <div className="detail-row"><span>Realm</span><span>{selectedVillage.name}</span></div>
+                {selectedAgent.kind === "agent" ? <div className="detail-row"><span>Branch</span><span>{selectedAgent.branch ?? selectedVillage.branch}</span></div> : <div className="routine-card"><Sparkles size={14} /><span>{selectedAgent.routine}</span></div>}
               </div>
-              <div className="scene-controls">
-                <div className="camera-toggle">
-                  <button className={mode === "overview" ? "selected" : ""} onClick={() => setMode("overview")}><Map size={14} /> Overview</button>
-                  <button className={mode === "follow" ? "selected" : ""} disabled={!selectedAgent} onClick={() => setMode("follow")}><MousePointer2 size={14} /> Follow</button>
+              {selectedAgent.kind === "agent" && selectedRollup && (
+                <div className="inspector-section">
+                  <span className="inspector-label">COST &amp; TOKENS{selectedKids.length ? " · INCLUDING APPRENTICES" : ""}</span>
+                  <div className="cost-compare small">
+                    <div className="cost-figure reported"><span>Reported</span><strong>{selectedRollup.hasReported ? formatUsd(selectedRollup.reportedUsd) : "—"}</strong></div>
+                    <div className="cost-figure estimated"><span>Estimated</span><strong>{selectedRollup.hasEstimated ? formatUsd(selectedRollup.estimatedUsd) : "—"}</strong></div>
+                  </div>
+                  {selectedRollup.hasReported && selectedRollup.hasEstimated && <div className="cost-delta">Δ {formatDelta(selectedRollup.reportedUsd, selectedRollup.estimatedUsd)}</div>}
+                  <div className="token-table">
+                    <div><span>Input</span><strong>{formatTokens(selectedRollup.tokens.input)}</strong></div>
+                    <div><span>Output</span><strong>{formatTokens(selectedRollup.tokens.output)}</strong></div>
+                    <div><span>Reasoning</span><strong>{formatTokens(selectedRollup.tokens.reasoning)}</strong></div>
+                    <div><span>Cache read</span><strong>{formatTokens(selectedRollup.tokens.cacheRead)}</strong></div>
+                    <div><span>Cache write</span><strong>{formatTokens(selectedRollup.tokens.cacheWrite)}</strong></div>
+                  </div>
+                  {selectedKids.map((kid) => <div key={kid.id} className="detail-row kid"><span>↳ {kid.name}</span><span>{formatUsd(kid.reportedCostUsd ?? kid.estimatedCostUsd)}</span></div>)}
+                  {!selectedRollup.hasTokens && <p className="cost-note"><MessageSquare size={11} />Token data appears once OpenCode reports usage.</p>}
                 </div>
-                <span className="drag-hint">DRAG TO ORBIT <span>·</span> SCROLL TO ZOOM</span>
-              </div>
-              <div className="scene-coordinates"><span className="coordinate-dot" /> REALM INSTANCE 01 <span>·</span> {isDemoVillage ? "SIMULATED" : "SYNCED"}</div>
-            </div>
-
-            <div className="below-scene">
-              <div className="section-title-row">
-                <div><div className="eyebrow">THE COUNCIL</div><h2>At a glance</h2></div>
-                <button className="text-button" onClick={() => setActiveTab("history")}>Open chronicle <ArrowUpRight size={14} /></button>
-              </div>
-              <div className="stat-grid">
-                <div className="stat-card"><div className="stat-icon gold"><Users size={16} /></div><span className="stat-label">ACTIVE AGENTS</span><strong>{agents.filter((agent) => agent.kind === "agent").length}</strong><small>Across this realm</small></div>
-                <div className="stat-card"><div className="stat-icon green"><Hammer size={16} /></div><span className="stat-label">AT THEIR TASK</span><strong>{agents.filter((agent) => agent.state === "working").length}</strong><small>Tools in progress</small></div>
-                <div className="stat-card"><div className="stat-icon blue"><Shield size={16} /></div><span className="stat-label">AWAITING YOU</span><strong>{attentionCount.toString().padStart(2, "0")}</strong><small>{attentionCount ? "Review required" : "All clear"}</small></div>
-                <div className="stat-card"><div className="stat-icon purple"><ArrowDownToLine size={16} /></div><span className="stat-label">TOKEN USE</span><strong>{knownTokenAgents ? formatTokens(tokenTotal) : "—"}</strong><small>{reportedCosts.length ? `Reported cost ${formatCurrency(reportedCosts.reduce((sum, cost) => sum + cost, 0))}` : knownTokenAgents < agents.length ? "Partial data · cost unavailable" : "Reported by OpenCode"}</small></div>
-              </div>
+              )}
+              {selectedAgent.kind === "agent" && (
+                <div className="inspector-section"><span className="inspector-label">RECENT ACTIVITY</span>
+                  {selectedChronicle.length ? selectedChronicle.map((entry) => {
+                    const Icon = ACTIVITY_ICONS[entry.activity ?? "working"];
+                    return <div className="mini-event" key={entry.id}><Icon size={12} /><span>{entry.summary}</span><small>{formatTime(entry.at)}</small></div>;
+                  }) : <p className="cost-note"><MessageSquare size={11} />Private prompts and reasoning are never stored.</p>}
+                </div>
+              )}
+              <div className="inspector-bottom"><Shield size={13} />Minimal data stored locally</div>
             </div>
           </section>
-
-          <aside className="right-column">
-            <div className="chronicle-panel">
-              <div className="panel-header">
-                <div><div className="eyebrow">THE CHRONICLE</div><h2>Realm activity</h2></div>
-                <span className="live-indicator"><span />LIVE</span>
-              </div>
-              <div className="chronicle-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search activity" /><ListFilter size={15} /></div>
-              <div className="event-list">
-                {filteredChronicle.length ? filteredChronicle.map((entry, index) => (
-                  <button className="event-row" key={entry.id} onClick={() => {
-                    const target = agents.find((agent) => agent.sessionId === entry.sessionId || agent.name === entry.agentName);
-                    if (target) { setSelectedId(target.id); setMode("follow"); }
-                  }}>
-                    <div className="event-rail"><span className={`event-dot event-${entry.state}`} />{index < filteredChronicle.length - 1 && <i />}</div>
-                    <div className="event-copy"><div className="event-meta"><span>{formatTime(entry.at)}</span><span className="event-badge">{stateLabel(entry.state)}</span></div><strong>{entry.agentName}</strong><p>{entry.summary}</p>{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div>
-                  </button>
-                )) : <div className="empty-state"><BookOpen size={20} /><strong>No activity yet</strong><span>Agent activity will appear here.</span></div>}
-              </div>
-              <div className="chronicle-footer"><span><span className="footer-led" />Chronicle synced</span><span>{chronicle.length} events</span></div>
-            </div>
-
-            <div className="playback-card">
-              <div className="playback-title"><span className="play-icon"><Radio size={15} /></span><div><strong>Village playback</strong><small>Animation speed</small></div></div>
-              <select value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))} aria-label="Playback speed">
-                <option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
-              </select>
-              {soundEnabled && <label className="volume-control"><Volume2 size={13} /><input aria-label="Master volume" type="range" min="0" max="1" step="0.01" value={soundVolume} onChange={(event) => setSoundVolume(Number(event.target.value))} /></label>}
-              {snapshot?.playbackDelayMs ? <div className="delay-notice"><AlertTriangle size={13} />Scene is {Math.round(snapshot.playbackDelayMs / 1000)}s behind live</div> : <div className="delay-ok"><Check size={13} />Scene is up to date</div>}
-            </div>
-          </aside>
-        </div>
-      </section>
-
-      {selectedAgent && (
-        <aside className="inspector">
-          <div className="inspector-top"><span className="eyebrow">CHARACTER INSPECTOR</span><button className="icon-button" onClick={() => setSelectedId(null)} aria-label="Close inspector"><X size={17} /></button></div>
-          <div className="character-card">
-            <div className={`portrait ${selectedAgent.kind}`} style={{ "--portrait-color": selectedAgent.color } as React.CSSProperties}>
-              {selectedAgent.kind === "pet" ? "🐕" : selectedAgent.kind === "villager" ? "♟" : "✦"}
-              <span className={`portrait-status ${selectedAgent.state}`} />
-            </div>
-            <div><h2>{selectedAgent.name}</h2><p>{selectedAgent.role}</p></div>
+        )}
+        <HudPanel title="Chronicle" eyebrow="REALM ACTIVITY" side="right" icon={<History size={15} />} badge={chronicle.length} collapsed={!panels.chronicle} onToggle={() => togglePanel("chronicle")} className="chronicle-panel" actions={<span className="live-indicator"><span />LIVE</span>}>
+          <div className="chronicle-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search activity" aria-label="Search activity" /><ListFilter size={14} /></div>
+          <div className="chip-row">{(["all", "working", "attention", "complete"] as const).map((key) => <button key={key} className={eventFilter === key ? "on" : ""} onClick={() => setEventFilter(key)}>{key === "all" ? "All" : key === "working" ? "Working" : key === "attention" ? "Attention" : "Done"}</button>)}</div>
+          <div className="event-list">
+            {filteredChronicle.length ? filteredChronicle.map((entry, index) => {
+              const Icon = ACTIVITY_ICONS[entry.activity ?? (entry.state === "attention" ? "permission" : "working")];
+              return (
+                <button className="event-row" key={entry.id} onClick={() => {
+                  const target = agents.find((agent) => agent.sessionId === entry.sessionId || agent.name === entry.agentName);
+                  if (target) follow(target);
+                }}>
+                  <div className="event-rail"><span className={`event-dot event-${entry.state}`}><Icon size={10} /></span>{index < filteredChronicle.length - 1 && <i />}</div>
+                  <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{entry.summary}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
+                </button>
+              );
+            }) : <div className="empty-state"><BookOpen size={20} /><strong>No activity yet</strong><span>Agent activity will appear here.</span></div>}
           </div>
-          <div className={`state-banner state-${selectedAgent.state}`}><span className="state-pulse" />{stateLabel(selectedAgent.state)}</div>
-          {selectedAgent.permission && <div className="permission-detail"><span className="inspector-label">OPENCODE PERMISSION REQUEST</span><strong>{selectedAgent.permission.action}</strong>{selectedAgent.permission.message && <p>{selectedAgent.permission.message}</p>}{selectedAgent.permission.resources.length > 0 && <code>{selectedAgent.permission.resources.slice(0, 3).join(", ")}</code>}<div className="permission-actions"><button onClick={() => void answerPermission(selectedAgent, "once")}>Allow once</button><button onClick={() => void answerPermission(selectedAgent, "reject")}>Deny</button><button onClick={() => void answerPermission(selectedAgent, "always")}>Always allow…</button></div></div>}
-          <div className="inspector-section"><span className="inspector-label">CURRENT DETAILS</span>
-            <div className="detail-row"><span>Session</span><code>{selectedAgent.kind === "agent" ? selectedAgent.sessionId : "Ambient NPC"}</code></div>
-            <div className="detail-row"><span>Realm</span><span>{selectedVillage.name}</span></div>
-            {selectedAgent.kind === "agent" ? <div className="detail-row"><span>Branch</span><span>{selectedAgent.branch ?? selectedVillage.branch}</span></div> : <div className="routine-card"><Sparkles size={14} /><span>{selectedAgent.routine}</span></div>}
+        </HudPanel>
+      </div>
+
+      <div className="hud-bottom">
+        <HudPanel title="Village" eyebrow={isDemoVillage ? "SIMULATED" : "SYNCED"} side="bottom" icon={<ActivityIcon size={15} />} badge={villageState} collapsed={!panels.dock} onToggle={() => togglePanel("dock")} className="dock-panel">
+          <div className="dock">
+            <div className="stat-cluster">
+              <div className="stat"><span className="micro-label">AGENTS</span><strong>{party.length}</strong><small>{agents.length - party.length} locals</small></div>
+              <div className="stat"><span className="micro-label">AT WORK</span><strong>{workingCount}</strong><small>tools running</small></div>
+              <div className={`stat ${attentionCount ? "alert" : ""}`}><span className="micro-label">AWAITING YOU</span><strong>{attentionCount.toString().padStart(2, "0")}</strong><small>{attentionCount ? "review required" : "all clear"}</small></div>
+              <div className="stat"><span className="micro-label">TOKENS</span><strong>{costs.hasTokens ? formatTokens(totalTokens(costs.tokens)) : "—"}</strong><small>this realm</small></div>
+            </div>
+            <CostPanel sessions={costs} usage={usage} compact />
+            <div className="dock-controls">
+              <div className="camera-toggle">
+                <button className={mode === "overview" ? "selected" : ""} onClick={() => setMode("overview")}><Map size={13} /> Overview</button>
+                <button className={mode === "follow" ? "selected" : ""} disabled={!selectedAgent} onClick={() => setMode("follow")}><MousePointer2 size={13} /> Follow</button>
+              </div>
+              <div className="control-row">
+                <label className="speed-control"><Radio size={12} /><select value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))} aria-label="Playback speed"><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
+                <div className="encounter-menu">
+                  <button className="subtle-button" onClick={() => setShowEncounters((value) => !value)} aria-expanded={showEncounters}><Swords size={13} />{wildlifeEncounterStatus || "Encounters"}</button>
+                  {showEncounters && <div className="popover" role="menu">
+                    {(["bear", "dragon", "rabbits", "rats"] as WildlifeTrigger[]).map((trigger) => (
+                      <button key={trigger} role="menuitem" disabled={!canTriggerEncounters} title={canTriggerEncounters ? `Trigger ${trigger} encounter` : "Wait until this realm has no active OpenCode sessions"} onClick={() => triggerEncounter(trigger)}>
+                        {trigger === "rabbits" ? "Hares" : trigger === "rats" ? "Rats" : trigger === "bear" ? "Bear" : "Dragon"}
+                      </button>
+                    ))}
+                  </div>}
+                </div>
+                {soundEnabled && <label className="volume-control"><Volume2 size={12} /><input aria-label="Master volume" type="range" min="0" max="1" step="0.01" value={soundVolume} onChange={(event) => setSoundVolume(Number(event.target.value))} /></label>}
+              </div>
+              {snapshot?.playbackDelayMs ? <div className="delay-notice"><AlertTriangle size={12} />Scene is {Math.round(snapshot.playbackDelayMs / 1000)}s behind live</div> : <div className="delay-ok"><Check size={12} />Scene is up to date</div>}
+            </div>
           </div>
-          {selectedAgent.kind === "agent" && <div className="inspector-section"><span className="inspector-label">TOKEN USAGE</span><div className="token-rows"><div><ArrowDownToLine size={14} /><span>Input</span><strong>{formatCount(selectedAgent.inputTokens)}</strong></div><div><ArrowUpRight size={14} /><span>Output</span><strong>{formatCount(selectedAgent.outputTokens)}</strong></div></div></div>}
-          {selectedAgent.kind === "agent" && <div className="inspector-section"><span className="inspector-label">LIVE NOTES</span><div className="notes-placeholder"><MessageSquare size={15} /><span>Private prompts and reasoning are not stored in Gitkeep.</span></div></div>}
-          <div className="inspector-bottom"><Shield size={14} />Minimal data stored locally</div>
-        </aside>
-      )}
+        </HudPanel>
+      </div>
+      <div className="scene-hint">DRAG TO ORBIT · SCROLL TO ZOOM · <kbd>H</kbd> HIDE UI · <kbd>1</kbd>–<kbd>9</kbd> FOLLOW AGENT</div>
 
       {showSetup && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSetup(false); }}>
         <section className="setup-modal">
@@ -457,15 +603,12 @@ function App() {
           <div className="diagnostic-list">
             <div className="diagnostic-row"><span className="diagnostic-icon"><Radio size={16} /></span><div><strong>OpenCode service</strong><small>{snapshot?.setup.opencode === "connected" ? `Connected · ${snapshot.setup.opencodeUrl}` : "Not connected to the local service"}</small></div><span className={`diagnostic-status ${snapshot?.setup.opencode === "connected" ? "ok" : ""}`}>{snapshot?.setup.opencode === "connected" ? "READY" : "OPTIONAL"}</span></div>
             <div className="diagnostic-row"><span className="diagnostic-icon"><GitFork size={16} /></span><div><strong>GitHub CLI</strong><small>{snapshot?.setup.gh === "available" ? "Authenticated and ready" : snapshot?.setup.gh === "unauthenticated" ? "Installed; sign in with gh auth login" : "GitHub features optional for monitoring"}</small></div><span className={`diagnostic-status ${snapshot?.setup.gh === "available" ? "ok" : ""}`}>{snapshot?.setup.gh === "available" ? "READY" : "OPTIONAL"}</span></div>
+            <div className="diagnostic-row"><span className="diagnostic-icon"><Coins size={16} /></span><div><strong>Cost estimates</strong><small>{usage?.unpricedModels.length ? `No pricing for ${usage.unpricedModels.join(", ")}` : "Uses OpenCode model pricing"}</small></div><span className="diagnostic-status ok">AUTO</span></div>
             <div className="diagnostic-row"><span className="diagnostic-icon"><Check size={16} /></span><div><strong>Demo realm</strong><small>Interactive scene with simulated activity</small></div><span className="diagnostic-status ok">READY</span></div>
           </div>
           <label className="notification-setting"><input type="checkbox" checked={Boolean(snapshot?.setup.notificationsEnabled)} disabled={snapshot?.setup.opencode !== "connected"} onChange={async (event) => {
             const enabled = event.currentTarget.checked;
-            const response = await fetch(`${API}/notifications`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
-              body: JSON.stringify({ enabled }),
-            });
+            const response = await fetch(`${API}/notifications`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ enabled }) });
             if (!response.ok) {
               const body = await response.json();
               setError(body.error ?? "Could not update notification setting");
@@ -478,26 +621,16 @@ function App() {
         </section>
       </div>}
       {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
-      {error && <div className="toast"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
-      {loading && <div className="loading-veil"><div className="loading-sigil"><Sparkles size={20} /></div><span>Opening the realm…</span></div>}
-      {activeTab === "history" && <button className="history-chip" onClick={() => setActiveTab("village")}><History size={15} /> Chronicle view <X size={14} /></button>}
+      {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
+      {(!sceneReady || loading) && (
+        <div className="loading-veil" role="status" aria-live="polite">
+          <div className="loading-sigil"><Sparkles size={20} /></div>
+          <span>Raising the village…</span>
+          <div className="loading-bar" aria-hidden="true"><i style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+        </div>
+      )}
     </main>
   );
-}
-
-function formatTokens(value: number) {
-  if (value === 0) return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return value.toLocaleString();
-}
-
-function formatCount(value?: number) {
-  return value === undefined ? "Unavailable" : value.toLocaleString();
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(value);
 }
 
 export default App;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { Agent } from "../types";
+import { activityForAgent } from "../activity";
+import type { Agent, AgentActivity } from "../types";
 
 export function visibleInVillage(agent: Agent) {
   return agent.kind !== "agent" || agent.state !== "complete";
@@ -22,11 +23,6 @@ export function escapeDestination(position: THREE.Vector3, threat: THREE.Vector3
     !best || groundDistance(position, point) < groundDistance(position, best) ? point : best, null)?.clone() ?? null;
 }
 
-export function agentActivity(agent: Agent): "permission" | "skill" | "tool" | "working" | "thinking" | "idle" {
-  if (agent.permission || agent.state === "attention") return "permission";
-  if (agent.state === "working" && /(?:^|[._-])skill$/i.test(agent.toolName ?? "")) return "skill";
-  if (agent.state === "working" && agent.toolName) return "tool";
-  if (agent.state === "working") return "working";
-  if (agent.state === "thinking") return "thinking";
-  return "idle";
+export function agentActivity(agent: Agent): AgentActivity {
+  return activityForAgent(agent);
 }

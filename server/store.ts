@@ -2,18 +2,20 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Agent, ChronicleEntry, SetupStatus, Snapshot, Village } from "../src/types.js";
+import type { Agent, ChronicleEntry, SetupStatus, Snapshot, UsageSummary, Village } from "../src/types.js";
+import type { UsageStoreData } from "./usage.js";
 
 interface StoreData {
   villages: Village[];
   chronicle: ChronicleEntry[];
   queuedAnimations: Array<{ id: string; villageId: string; sessionId?: string; state: string; at: string }>;
   notificationsEnabled: boolean;
+  usage: UsageStoreData;
 }
 
 const directory = join(homedir(), ".gitkeep");
 const storePath = join(directory, "gitkeep.json");
-const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false };
+const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, usage: { sessions: {}, daily: {} } };
 let data: StoreData | null = null;
 let writeQueue = Promise.resolve();
 
@@ -37,6 +39,9 @@ export async function readStore(): Promise<StoreData> {
   try {
     data = JSON.parse(await readFile(storePath, "utf8")) as StoreData;
     data.notificationsEnabled ??= false;
+    data.usage ??= { sessions: {}, daily: {} };
+    data.usage.sessions ??= {};
+    data.usage.daily ??= {};
     data.queuedAnimations ??= [];
     data.chronicle ??= [];
     data.villages ??= [];
@@ -84,6 +89,7 @@ export async function addChronicle(entry: ChronicleEntry) {
       state: entry.state,
       at: entry.at,
     });
+    if (current.queuedAnimations.length > 200) current.queuedAnimations.splice(0, current.queuedAnimations.length - 200);
   });
 }
 
@@ -92,6 +98,7 @@ export async function snapshot(
   agents: Agent[],
   mode: "demo" | "live",
   playbackDelayMs = 0,
+  usage?: UsageSummary,
 ): Promise<Snapshot> {
   const current = await readStore();
   return {
@@ -100,6 +107,7 @@ export async function snapshot(
     villages: current.villages,
     agents,
     chronicle: current.chronicle.slice(0, 250),
+    usage,
     playbackDelayMs,
   };
 }

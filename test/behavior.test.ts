@@ -16,12 +16,20 @@ test("escape targets progress away from the threat, including airborne threats",
   assert.equal(escapeDestination(actor, threat, [points[0]]), null);
 });
 
-test("agent visuals prioritize permission and distinguish tools, skills and idle", () => {
+test("agent visuals prioritize permission and distinguish what the agent is doing", () => {
   const agent: Agent = { id: "a", sessionId: "a", name: "A", role: "Coder", state: "working", kind: "agent", color: "#fff" };
   assert.equal(agentActivity(agent), "working");
-  assert.equal(agentActivity({ ...agent, toolName: "read" }), "tool");
+  assert.equal(agentActivity({ ...agent, toolName: "read" }), "reading");
+  assert.equal(agentActivity({ ...agent, toolName: "edit" }), "editing");
+  assert.equal(agentActivity({ ...agent, toolName: "bash" }), "shell");
+  assert.equal(agentActivity({ ...agent, toolName: "webfetch" }), "web");
+  assert.equal(agentActivity({ ...agent, toolName: "task" }), "subagent");
+  assert.equal(agentActivity({ ...agent, toolName: "todowrite" }), "todo");
   assert.equal(agentActivity({ ...agent, toolName: "skill" }), "skill");
   assert.equal(agentActivity({ ...agent, toolName: "functions.skill" }), "skill");
+  assert.equal(agentActivity({ ...agent, toolName: "some_mcp_tool" }), "working");
+  assert.equal(agentActivity({ ...agent, activity: "writing" }), "writing");
+  assert.equal(agentActivity({ ...agent, state: "thinking" }), "thinking");
   assert.equal(agentActivity({ ...agent, toolName: "skill", state: "attention" }), "permission");
   assert.equal(agentActivity({ ...agent, state: "idle", toolName: "read" }), "idle");
 });
