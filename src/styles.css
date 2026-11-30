@@ -465,3 +465,19 @@ code { font-family: var(--font-mono); }
 .attributions-modal a { color: var(--accent); text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
 .attributions-modal a:hover, .attributions-modal a:focus-visible { text-decoration: underline; }
 .attr-warn { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 10px; color: #e8b866; border: 1px solid color-mix(in srgb, #e8b866 45%, transparent); background: color-mix(in srgb, #e8b866 10%, transparent); }
+
+.git-modal { width: min(980px, 96vw); }
+.git-scroll { overflow: auto; min-height: 260px; padding: 8px 16px; flex: 1; }
+.git-row { display: flex; align-items: center; gap: 10px; border-radius: 8px; }
+.git-row:hover { background: var(--accent-soft); }
+.git-lanes { flex-shrink: 0; overflow: visible; }
+.git-commit { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.git-subject { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.git-subject > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-commit small { color: var(--muted); font-size: 11px; }
+.git-commit code { font: 11px var(--font-mono); color: var(--accent); }
+.git-ref { flex-shrink: 0; font: 600 10px var(--font-body); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--fg); }
+.git-ref-head { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.git-ref-tag { border-color: var(--warn); color: var(--warn); }
+.git-ref-remote { color: var(--info); border-color: color-mix(in srgb, var(--info) 55%, transparent); }
+.git-ref-branch { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }

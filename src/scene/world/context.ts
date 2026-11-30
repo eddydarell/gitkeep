@@ -5,7 +5,7 @@ import type { Labels } from "../fx/Labels";
 import type { Particles, Slashes } from "../fx/Particles";
 import type { NavGrid, Vec2 } from "../nav/NavGrid";
 
-export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "meow" | "chirp" | "cluck"
+export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "crystalBreath" | "wolfGrowl" | "meow" | "chirp" | "cluck"
   | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow"
   | "spellArcane" | "spellFrost" | "spellLightning" | "boar" | "colossus" | "thunder"
   | "bell" | "firework" | "ribbit" | "quack" | "lute";
@@ -60,6 +60,8 @@ export interface WorldContext {
   worldHeight(x: number, z: number, fallback?: number): number;
   /** Plays a short sound; a position makes it quieter the further it is from the camera. */
   sound(cue: SoundCue, at?: Vec2): void;
+  /** Scorches the oaks caught in a fire breath: from `origin` along the flat direction `forward`, out to `reach`. */
+  scorchTrees(origin: THREE.Vector3, forward: THREE.Vector3, reach: number): void;
   /** Starts Santa's sleigh fly-by; false if one is already under way. */
   launchSleigh(): boolean;
   readonly sleighActive: boolean;
@@ -83,7 +85,7 @@ export interface WorldContext {
   say(actor: Actor, text: string, ms?: number): void;
 }
 
-export type ThreatKind = "bear" | "dragon" | "boar" | "colossus";
+export type ThreatKind = "bear" | "dragon" | "boar" | "colossus" | "wolf";
 
 export interface Threat {
   actor: Actor;

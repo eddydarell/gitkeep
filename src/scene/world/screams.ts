@@ -3,7 +3,7 @@ import { assetForAgent } from "../AssetRegistry";
 import type { SoundCue } from "./context";
 
 /** How close to the danger a running villager still screams. A little under the distance at which they feel safe. */
-export const SCREAM_REACH = { dragon: 11, bear: 8 } as const;
+export const SCREAM_REACH = { dragon: 11, bear: 8, wolf: 8 } as const;
 
 /** Shortest gap between any two villager screams, so a crowd never turns into a wall of noise. */
 export const SCREAM_GAP = 0.55;
@@ -16,7 +16,7 @@ export interface ScreamInput {
   moving: boolean;
   /** Ground distance to the threat. */
   distance: number;
-  threat: "bear" | "dragon";
+  threat: "bear" | "dragon" | "wolf";
 }
 
 /** Villagers scream while they run from danger, and fall quiet once they are far enough away. */

@@ -307,7 +307,7 @@ export class Combat {
     };
     if (threat && !this.engagedAt && this.guards.some(fighting)) {
       this.engagedAt = now;
-      ctx.sound(threat.wildlife === "colossus" ? "colossus" : threat.wildlife === "boar" ? "boar" : "scream", { x: threat.object.position.x, z: threat.object.position.z });
+      ctx.sound(threat.wildlife === "colossus" ? "colossus" : threat.wildlife === "boar" ? "boar" : threat.wildlife === "wolf" ? "wolfGrowl" : "scream", { x: threat.object.position.x, z: threat.object.position.z });
     }
   }
 
@@ -723,6 +723,7 @@ export class Combat {
           : this.counterTarget ? [this.counterTarget] : [];
         swept.forEach((guard) => this.knock(guard, threat.object.position, kind === "boar" ? 9 : 7, kind === "colossus" ? 1.8 : 1.5));
         if (swept.length) ctx.shake(kind === "dragon" ? 0.4 : kind === "colossus" ? 0.45 : 0.22);
+        if (kind === "wolf") ctx.sound("wolfGrowl", { x: threat.object.position.x, z: threat.object.position.z });
         if (grove) {
           ctx.sound(kind === "colossus" ? "colossus" : "boar", { x: threat.object.position.x, z: threat.object.position.z });
           if (kind === "colossus") {
@@ -736,7 +737,7 @@ export class Combat {
         this.counterPhase = "none";
         threat.tilt.rotation.x = 0;
         threat.faceTarget = null;
-        this.counterAt = now + (kind === "boar" ? 1.4 + Math.random() : kind === "colossus" ? 3 + Math.random() * 1.4 : 2.4 + Math.random() * 1.6);
+        this.counterAt = now + (kind === "wolf" ? 1.5 + Math.random() * 1.2 : kind === "boar" ? 1.4 + Math.random() : kind === "colossus" ? 3 + Math.random() * 1.4 : 2.4 + Math.random() * 1.6);
       }
     }
   }

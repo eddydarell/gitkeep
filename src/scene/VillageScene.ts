@@ -5,7 +5,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { Agent, AgentActivity } from "../types";
-import { assetForAgent, VILLAGE_KIT } from "./AssetRegistry";
+import { assetForAgent, SCORCHED_TREE_MODEL, VILLAGE_KIT, WILLOW_MODEL } from "./AssetRegistry";
 import { agentActivity, visibleInVillage } from "./Behavior";
 import { VillageNavigation } from "./Navigation";
 import { NavGrid, type NavSource, type Vec2 } from "./nav/NavGrid";
@@ -21,6 +21,7 @@ import { Atmosphere } from "./world/Atmosphere";
 import { Campfire } from "./world/Campfire";
 import { Fireworks } from "./world/Fireworks";
 import { Rainbow } from "./world/Rainbow";
+import { Scorch } from "./world/Scorch";
 import { ChapelBell } from "./world/ChapelBell";
 import { Chimney } from "./world/Chimney";
 import { ChristmasDecor } from "./world/Christmas";
@@ -39,7 +40,7 @@ import { Weather, type WeatherMode } from "./world/Weather";
 
 export type { WildlifeTrigger } from "./world/Ecology";
 export type { Phase } from "./world/DayNight";
-export type { SoundCue } from "./world/context";
+export type { SoundCue, ThreatKind } from "./world/context";
 export type { WeatherMode } from "./world/Weather";
 
 const palette = { grass: 0x637b4c, wood: 0x684832 };
@@ -203,6 +204,36 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   questBoard.visible = false;
   scene.add(questBoard);
 
+  /** The weeping willow by the quest board: click it to read the repository's git history. */
+  const willow = new THREE.Group();
+  willow.userData.entityId = "git-willow";
+  willow.visible = false;
+  const willowProxy = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 4.6, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  willowProxy.position.y = 2.3;
+  willow.add(willowProxy);
+  scene.add(willow);
+  const WILLOW_HEIGHT = 4.6;
+  void loadModel(WILLOW_MODEL).then((gltf) => {
+    if (disposed) return;
+    const model = gltf.scene.clone(true);
+    const box = new THREE.Box3().setFromObject(model);
+    const scale = WILLOW_HEIGHT / Math.max(0.01, box.max.y - box.min.y);
+    const middle = box.getCenter(new THREE.Vector3());
+    model.scale.setScalar(scale);
+    model.position.set(-middle.x * scale, -box.min.y * scale, -middle.z * scale);
+    model.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    willow.add(model);
+  }).catch(() => {
+    // The invisible click target remains; the tree just has no model.
+  });
+  let scorch: Scorch | null = null;
+
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.target.set(0, 0.6, 0);
@@ -322,6 +353,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       }
       callbacks.onSound?.(cue, volume);
     },
+    scorchTrees: (origin, forward, reach) => { scorch?.burn(origin, forward, reach); },
     launchSleigh: () => {
       if (!sleigh || sleigh.active) return false;
       void sleigh.launch();
@@ -455,7 +487,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     actor.y = options.airborne ? 0 : nav.groundAt(position.x, position.z, 0);
     object.position.y = actor.y;
     actor.object.rotation.y = actor.yaw;
-    actor.home = options.wildlife === "bear" || options.wildlife === "fox" ? undefined : primaryInterest(actor);
+    actor.home = options.wildlife === "bear" || options.wildlife === "fox" || options.wildlife === "wolf" ? undefined : primaryInterest(actor);
     if (isAgent) {
       actor.visual = new AgentVisual(object, species.height, Boolean(options.apprentice));
     }
@@ -476,7 +508,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
           tilt.position.y = prepared.centerY;
           model.position.y -= prepared.centerY;
         }
-        if (isAgent || options.soldier || options.fadeIn || species.key === "bear" || species.key === "dragon" || species.key === "boar" || species.key === "colossus") ownMaterials(model);
+        if (isAgent || options.soldier || options.fadeIn || species.key === "bear" || species.key === "dragon" || species.key === "boar" || species.key === "colossus" || species.key === "wolf") ownMaterials(model);
         tilt.remove(fallback);
         disposeObject(fallback);
         tilt.add(model);
@@ -912,7 +944,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         chipTone: TONE[activity],
         selected,
       };
-    } else if (actor.wildlife === "bear" || actor.wildlife === "dragon" || actor.wildlife === "boar" || actor.wildlife === "colossus") {
+    } else if (actor.wildlife === "bear" || actor.wildlife === "dragon" || actor.wildlife === "wolf" || actor.wildlife === "boar" || actor.wildlife === "colossus") {
       spec = {
         kind: "threat", title: actor.name, subtitle: actor.role, chip: actor.hp !== undefined && actor.hp < (actor.maxHp ?? 1) * 0.7 ? "Wounded" : "Rampaging",
         chipTone: "danger", health: actor.hp !== undefined && actor.maxHp ? actor.hp / actor.maxHp : undefined,
@@ -1034,6 +1066,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (rainChanged !== null && rainChanged !== undefined) applyRain(rainChanged);
     decor?.update(delta);
     updaters.forEach((updater) => updater.update(delta, simTime));
+    willow.rotation.z = Math.sin(simTime * 0.55) * 0.012;
     sleigh?.update(delta);
     chimney?.update(delta, dayNight.daylight);
     gifts?.update(delta);
@@ -1078,7 +1111,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     const rect = canvas.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObjects([...entityLayer.children, questBoard], true).find((item) => {
+    const hit = raycaster.intersectObjects([...entityLayer.children, questBoard, willow], true).find((item) => {
       let target: THREE.Object3D | null = item.object;
       while (target && !target.userData.entityId) target = target.parent;
       return Boolean(target);
@@ -1123,10 +1156,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   function handleClick(event: PointerEvent) {
     const id = entityAt(event);
     const ground = raycaster.ray.intersectPlane(groundPlane, groundHit) ? { x: groundHit.x, z: groundHit.z } : null;
-    const clicked = id && id !== "quest-board" ? actors.get(id) ?? null : null;
+    const clicked = id && id !== "quest-board" && id !== "git-willow" ? actors.get(id) ?? null : null;
     if (clickHandlers.some((handler) => handler({ actor: clicked, ground }))) return;
     if (!id) return;
-    if (id === "quest-board") {
+    if (id === "quest-board" || id === "git-willow") {
       callbacks.onSelect(id);
       return;
     }
@@ -1208,6 +1241,18 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     questBoard.visible = true;
     source = { ...source, obstacles: concat(source.obstacles, boxTriangles(boardSpot.x, boardSpot.z, 1.0, 0.8, boardGround, boardGround + 2)) };
     nav = NavGrid.build(source);
+    const sideways = new THREE.Vector3(-toHall.z, 0, toHall.x);
+    const willowWanted = { x: boardSpot.x + sideways.x * 3.4, z: boardSpot.z + sideways.z * 3.4 };
+    const willowSpot = nav.nearestWalkable(willowWanted.x, willowWanted.z, 1.2, 8, true)
+      ?? nav.nearestWalkable(boardSpot.x - sideways.x * 3.4, boardSpot.z - sideways.z * 3.4, 1.2, 8, true);
+    if (willowSpot) {
+      const willowGround = nav.groundAt(willowSpot.x, willowSpot.z, 0);
+      willow.position.set(willowSpot.x, willowGround, willowSpot.z);
+      willow.rotation.y = random() * Math.PI * 2;
+      willow.visible = true;
+      source = { ...source, obstacles: concat(source.obstacles, boxTriangles(willowSpot.x, willowSpot.z, 0.7, 0.7, willowGround, willowGround + 3)) };
+      nav = NavGrid.build(source);
+    }
 
     bounds = { minX: nav.minX + 1, maxX: nav.maxX - 1, minZ: nav.minZ + 1, maxZ: nav.maxZ - 1 };
     rimCache = nav.rimCells(0.4);
@@ -1237,6 +1282,14 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
     gifts = new GiftShower({ scene, load: loadModel, groundAt: (x, z) => nav.groundAt(x, z, 0), random, sparks });
     gifts.preload();
+    if (villageRoot) {
+      const trees: THREE.Object3D[] = [];
+      villageRoot.traverse((object) => {
+        if (object.name.startsWith("tree-oak")) trees.push(object);
+      });
+      scorch = new Scorch(ctx, scene, trees, () => loadModel(SCORCHED_TREE_MODEL));
+      ctx.addUpdater(scorch);
+    }
     ctx.addUpdater(new ChapelBell(ctx, (at) => ecology.scatterBirds(at)));
     // EXTRAS: modules register themselves here with ctx.addUpdater / ctx.onClick / ctx.onOutcome.
     ctx.addUpdater(new Interactions(ctx));
@@ -1418,6 +1471,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       weather?.dispose();
       updaters.forEach((updater) => updater.dispose?.());
       updaters.length = 0;
+      willowProxy.geometry.dispose();
+      (willowProxy.material as THREE.Material).dispose();
       sleigh?.dispose();
       atmosphere.dispose();
       sparks.dispose();

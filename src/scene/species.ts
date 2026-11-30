@@ -2,7 +2,7 @@ import type { Agent } from "../types";
 
 export type SpeciesKey =
   | "agent" | "apprentice" | "villager" | "soldier"
-  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature"
+  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "wolf" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature"
   | "dryad" | "elfmage" | "boar" | "colossus" | "frog" | "giantfrog" | "duck" | "cricket";
 
 export interface Species {
@@ -35,6 +35,7 @@ export const SPECIES: Record<SpeciesKey, Species> = {
   hare: { key: "hare", height: 0.55, radius: 0.2, walk: 0.65, run: 4.6, turn: 10, accel: 9, priority: 12 },
   bear: { key: "bear", height: 1.8, radius: 0.62, walk: 1.0, run: 3.9, turn: 2.4, accel: 3, priority: 100 },
   dragon: { key: "dragon", height: 2.6, radius: 0.95, walk: 1.3, run: 4.2, turn: 1.8, accel: 3, priority: 100 },
+  wolf: { key: "wolf", height: 0.95, radius: 0.3, walk: 1.1, run: 5.2, turn: 6, accel: 7, priority: 90 },
   stag: { key: "stag", height: 1.55, radius: 0.45, walk: 1.0, run: 4.4, turn: 4, accel: 5, priority: 28 },
   crow: { key: "crow", height: 0.45, radius: 0.15, walk: 0.5, run: 2.5, turn: 8, accel: 8, priority: 10, flyer: true },
   butterfly: { key: "butterfly", height: 0.25, radius: 0.1, walk: 0.4, run: 1.5, turn: 8, accel: 4, priority: 1, flyer: true },
@@ -72,6 +73,7 @@ export function speciesFor(agent: Pick<Agent, "role" | "name" | "kind"> & { appr
   if (/\bowl\b/.test(identity)) return SPECIES.owl;
   if (identity.includes("bear")) return SPECIES.bear;
   if (identity.includes("dragon")) return SPECIES.dragon;
+  if (/\bwolf\b/.test(identity)) return SPECIES.wolf;
   if (identity.includes("stag") || identity.includes("deer")) return SPECIES.stag;
   if (identity.includes("fox")) return SPECIES.fox;
   if (identity.includes("rabbit") || identity.includes("hare")) return SPECIES.hare;

@@ -26,6 +26,8 @@ const models = {
   hare: "/models/mountain-hare-base.glb",
   bear: "/models/black-bear-adbdc7.glb",
   dragon: "/models/red-fire-dragon-base.glb",
+  crystalDragon: "/models/crystal-dragon-base.glb",
+  wolf: "/models/wolf-base.glb",
   stag: "/models/spectral-stag-base.glb",
   crow: "/models/crow-base.glb",
   butterfly: "/models/butterfly-base.glb",
@@ -48,6 +50,12 @@ export const PUDDLE_MODELS = ["/models/water-blob-e2cdf2.glb", "/models/water-bl
 
 /** A single grave marker; the graveyard places one per failed run. */
 export const GRAVE_MODEL = "/models/crypt-grave-markers-8fd1ef.glb";
+
+/** Replaces an oak after the red dragon's fire has passed over it. */
+export const SCORCHED_TREE_MODEL = "/models/scorched-tree-e927a3.glb";
+
+/** The willow that opens the repository's git history. */
+export const WILLOW_MODEL = "/models/weeping-willow-55e38c.glb";
 
 export const GIFT_MODEL = "/models/gift.glb";
 
@@ -80,7 +88,9 @@ export function assetForAgent(agent: Agent): string {
     if (creature.includes("fox")) return models.fox;
     if (creature.includes("rabbit") || creature.includes("hare")) return models.hare;
     if (creature.includes("bear")) return models.bear;
+    if (creature.includes("crystal")) return models.crystalDragon;
     if (creature.includes("dragon")) return models.dragon;
+    if (/\bwolf\b/.test(creature)) return models.wolf;
     if (creature.includes("stag") || creature.includes("deer")) return models.stag;
     if (creature.includes("crow") || creature.includes("bird")) return models.crow;
     if (creature.includes("butterfly")) return models.butterfly;

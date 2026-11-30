@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { platform } from "node:os";
-import type { Agent, ChronicleEntry, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
+import type { Agent, ChronicleEntry, GitCommit, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
 import { createOpenCodeSession, discoverOpenCode, loadModelPrices, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
 import { safeEventSummary, stateForEvent } from "./privacy.js";
@@ -529,6 +529,36 @@ app.get("/api/repositories/:id/facts", async (req, res) => {
   const village = store.villages.find((item) => item.id === req.params.id);
   if (!village) return res.status(404).json({ error: "Village not found" });
   res.json({ facts: await collectRepoFacts(village.path) });
+});
+
+const GIT_LOG_LIMIT = 200;
+
+app.get("/api/repositories/:id/git-log", async (req, res) => {
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  try {
+    const { stdout } = await execFileAsync("git", [
+      "log", "--all", "--date-order", `--max-count=${GIT_LOG_LIMIT + 1}`,
+      "--pretty=format:%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s%x1e",
+    ], { cwd: village.path, timeout: 10000, maxBuffer: 4_000_000 });
+    const parsed: GitCommit[] = stdout.split("\x1e").map((record) => record.replace(/^\n/, "")).filter(Boolean).map((record) => {
+      const [hash, parents, author, date, refs, subject] = record.split("\x1f");
+      return {
+        hash,
+        parents: parents ? parents.split(" ").filter(Boolean) : [],
+        author: author ?? "",
+        date: date ?? "",
+        refs: refs ? refs.split(", ").filter(Boolean) : [],
+        subject: subject ?? "",
+      };
+    });
+    const current = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: village.path, timeout: 5000 }).then((result) => result.stdout.trim()).catch(() => "");
+    res.json({ commits: parsed.slice(0, GIT_LOG_LIMIT), truncated: parsed.length > GIT_LOG_LIMIT, branch: current });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    res.status(400).json({ error: detail.stderr?.trim() || (error instanceof Error ? error.message : "Could not read the git history") });
+  }
 });
 
 app.get("/api/repositories/:id/worktrees", async (req, res) => {

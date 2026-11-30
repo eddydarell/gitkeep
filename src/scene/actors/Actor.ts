@@ -8,7 +8,7 @@ import type { DragonState } from "../world/Dragon";
 import type { FightState } from "../world/Combat";
 import type { GreetState } from "../world/Greetings";
 
-export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa"
+export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "wolf" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa"
   | "boar" | "colossus" | "frog" | "duck" | "cricket";
 export type ActorMode = "roaming" | "fleeing" | "hunting" | "incursion" | "exiting" | "flying" | "fighting" | "dying" | "entering" | "leaving" | "puddle" | "tending";
 

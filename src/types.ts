@@ -170,3 +170,14 @@ export interface RepoFacts {
   /** The file touched by the most recent commits. */
   hotFile?: { path: string; changes: number };
 }
+
+/** One commit of a repository's history, as read from `git log`. */
+export interface GitCommit {
+  hash: string;
+  parents: string[];
+  author: string;
+  date: string;
+  /** Branch, tag and HEAD decorations such as "HEAD -> main" or "tag: v1.0". */
+  refs: string[];
+  subject: string;
+}

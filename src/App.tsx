@@ -7,7 +7,8 @@ import {
   Music2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { mountVillageScene, type Phase, type SceneHandle, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
+import { mountVillageScene, type Phase, type SceneHandle, type ThreatKind, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
+import { GitTreePanel } from "./components/GitTreePanel";
 import { QuestBoard } from "./components/QuestBoard";
 import { HudPanel } from "./components/HudPanel";
 import { AttributionsModal } from "./components/AttributionsModal";
@@ -81,16 +82,18 @@ const CHRISTMAS_KEY = "gitkeep-christmas";
 const WEATHER_KEY = "gitkeep-weather";
 const WEATHER_ORDER: WeatherMode[] = ["clear", "rain", "auto"];
 const WEATHER_LABEL: Record<WeatherMode, string> = { clear: "Clear", rain: "Rain", auto: "Showers" };
-const THREAT_BANNER: Record<"bear" | "dragon" | "boar" | "colossus", string> = {
+const THREAT_BANNER: Record<ThreatKind, string> = {
   bear: "A bear is in the village",
   dragon: "A dragon attacks the village",
   boar: "A thorn boar charges through the rain",
   colossus: "A root colossus rises in the storm",
+  wolf: "A wolf pack hunts through the night",
 };
-const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boolean; festive?: boolean; rainy?: boolean; anyWeather?: boolean }> = [
+const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boolean; festive?: boolean; rainy?: boolean; night?: boolean; anyWeather?: boolean }> = [
   { trigger: "attacker", label: "Attacker", hostile: true, anyWeather: true },
   { trigger: "bear", label: "Bear", hostile: true },
   { trigger: "dragon", label: "Dragon", hostile: true },
+  { trigger: "wolves", label: "Wolf pack", hostile: true, night: true },
   { trigger: "boar", label: "Thorn boar", hostile: true, rainy: true },
   { trigger: "colossus", label: "Root colossus", hostile: true, rainy: true },
   { trigger: "rabbits", label: "Hares" },
@@ -161,8 +164,9 @@ function App() {
   const [error, setError] = useState("");
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [showQuestBoard, setShowQuestBoard] = useState(false);
+  const [showGitTree, setShowGitTree] = useState(false);
   const [openingCli, setOpeningCli] = useState(false);
-  const [worldThreat, setWorldThreat] = useState<"bear" | "dragon" | "boar" | "colossus" | null>(null);
+  const [worldThreat, setWorldThreat] = useState<ThreatKind | null>(null);
   const [showEncounters, setShowEncounters] = useState(false);
   const [panels, setPanels] = useState<PanelState>(loadPanels);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
@@ -336,6 +340,13 @@ function App() {
           window.setTimeout(() => setError(""), 3500);
           return;
         }
+        if (id === "git-willow") {
+          if (selectedVillageRef.current.demo) {
+            setError("Add or select a live repository to read its git history.");
+            window.setTimeout(() => setError(""), 3500);
+          } else setShowGitTree(true);
+          return;
+        }
         setSelectedId(id);
         setMode("follow");
       },
@@ -505,6 +516,10 @@ function App() {
 
   const encounterBlock = (item: (typeof ENCOUNTERS)[number]): string | null => {
     if (item.festive) return christmas ? null : "Turn on Christmas first";
+    if (item.night) {
+      if (phase !== "night") return "Wolves only come out at night";
+      if (raining || christmas) return "Wolves only attack on clear nights";
+    }
     if (item.rainy && !raining) return "Make it rain first";
     if (!item.rainy && !item.anyWeather && raining && item.hostile) return "The dragon and bear stay away while it rains";
     if (item.hostile && phase === "night") return "The village is quiet at night. Switch to day first";
@@ -806,6 +821,7 @@ function App() {
         </section>
       </div>}
       {showAttributions && <AttributionsModal onBack={() => { setShowAttributions(false); setShowSetup(true); }} onClose={() => setShowAttributions(false)} />}
+      {showGitTree && !selectedVillage.demo && <GitTreePanel village={selectedVillage} onClose={() => setShowGitTree(false)} />}
       {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
       {(!sceneReady || loading) && (

@@ -34,6 +34,8 @@ export interface DragonState {
   nextHitAt: number;
   nextWanderAt: number;
   exitDirection?: Vec2;
+  /** The snow dragon breathes ice instead of fire, and leaves the trees alone. */
+  crystal: boolean;
 }
 
 const CRUISE = 6.2;
@@ -45,7 +47,7 @@ export class DragonController {
   ) {}
 
   /** Creates the state for a freshly spawned airborne dragon. */
-  begin(actor: Actor, from: Vec2) {
+  begin(actor: Actor, from: Vec2, crystal = false) {
     const { ctx } = this;
     const center = ctx.center;
     const angle = Math.atan2(from.z - center.z, from.x - center.x);
@@ -77,6 +79,7 @@ export class DragonController {
       nextBreathAt: 0,
       nextHitAt: 0,
       nextWanderAt: 0,
+      crystal,
     };
     actor.airborne = true;
     actor.mode = "flying";
@@ -149,6 +152,10 @@ export class DragonController {
     }
   }
 
+  private breathCue(actor: Actor) {
+    return actor.dragon?.crystal ? "crystalBreath" : "flame";
+  }
+
   private breathe(actor: Actor, now: number, aimDown = 0.18) {
     const { ctx } = this;
     const rig = actor.rig;
@@ -158,6 +165,7 @@ export class DragonController {
     forward.y -= aimDown;
     forward.normalize();
     origin.addScaledVector(forward, 0.7);
+    const crystal = Boolean(actor.dragon?.crystal);
     for (let index = 0; index < 5; index += 1) {
       ctx.flames.emit({
         position: origin,
@@ -166,16 +174,17 @@ export class DragonController {
         life: 0.55,
         size: 0.55,
         grow: 1.8,
-        color: Math.random() < 0.5 ? 0xff7a1a : 0xffc23d,
+        color: crystal ? (Math.random() < 0.5 ? 0x7fd8ff : 0xe6f9ff) : Math.random() < 0.5 ? 0xff7a1a : 0xffc23d,
         drag: 0.8,
       });
     }
     if (Math.random() < 0.35) {
-      ctx.smoke.emit({ position: origin.clone().addScaledVector(forward, 3), velocity: new THREE.Vector3(0, 1, 0), spread: 0.8, life: 1.3, size: 0.5, grow: 2, color: 0x3b3834 });
+      ctx.smoke.emit({ position: origin.clone().addScaledVector(forward, 3), velocity: new THREE.Vector3(0, 1, 0), spread: 0.8, life: 1.3, size: 0.5, grow: 2, color: crystal ? 0xcfe9f7 : 0x3b3834 });
     }
     // Everything caught in the cone is scorched.
     if (now >= actor.dragon!.nextHitAt) {
       actor.dragon!.nextHitAt = now + 0.35;
+      if (!crystal) ctx.scorchTrees(origin, forward, 8);
       ctx.actors.forEach((other) => {
         if (other === actor || other.kind === "agent" || other.mode === "dying") return;
         const to = new THREE.Vector3(other.object.position.x - origin.x, 0, other.object.position.z - origin.z);
@@ -275,7 +284,7 @@ export class DragonController {
     const diveAltitude = state.exitDirection ? 8.5 : Math.max(3.6, Math.min(8.5, distance * 0.55));
     this.flightStep(actor, state, aim, diveAltitude, CRUISE + 0.8, delta, 1.2);
     if (!state.exitDirection && distance < 14 && distance > 2.5) {
-      if (now >= state.breathUntil) this.ctx.sound("flame", { x: position.x, z: position.z });
+      if (now >= state.breathUntil) this.ctx.sound(this.breathCue(actor), { x: position.x, z: position.z });
       this.breathe(actor, now, 0.32);
       state.breathUntil = now + 0.1;
     }
@@ -363,7 +372,7 @@ export class DragonController {
       if (now - state.breathStartedAt > 0.8) {
         if (!state.flameSounded) {
           state.flameSounded = true;
-          ctx.sound("flame", { x: actor.object.position.x, z: actor.object.position.z });
+          ctx.sound(this.breathCue(actor), { x: actor.object.position.x, z: actor.object.position.z });
         }
         this.breathe(actor, now, 0.05);
       }

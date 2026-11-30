@@ -7,7 +7,7 @@ import type { SoundCue } from "../world/context";
 const HEARD_DURING_ATTACK: ReadonlySet<SoundCue> = new Set<SoundCue>([
   "bark", "barkLong",
   "growl",
-  "roar", "flame",
+  "roar", "flame", "crystalBreath", "wolfGrowl",
   "deploy", "attack", "swing", "hurt", "scream", "arrow",
   "screamMale", "screamFemale",
   "spellArcane", "spellFrost", "spellLightning", "boar", "colossus", "thunder", "bell",

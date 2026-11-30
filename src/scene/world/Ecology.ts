@@ -10,7 +10,7 @@ import { habitatFor } from "./habitat";
 import { NightWatch } from "./NightWatch";
 import { SCREAM_GAP, screamCue, shouldVillagerScream } from "./screams";
 
-export type WildlifeTrigger = "bear" | "dragon" | "rabbits" | "rats" | "santa" | "sleigh" | "boar" | "colossus" | "attacker";
+export type WildlifeTrigger = "bear" | "dragon" | "wolves" | "rabbits" | "rats" | "santa" | "sleigh" | "boar" | "colossus" | "attacker";
 
 /** Creatures that sleep at night: they fade away at dusk and return at dawn (or never, for visitors). */
 const DAY_ONLY: ReadonlySet<WildlifeKind> = new Set(["cat", "rat", "pigeon", "chicken", "stag", "crow", "butterfly", "bear", "dragon", "santa"]);
@@ -35,6 +35,7 @@ const LABELS: Record<WildlifeKind, { name: (n: number) => string; role: string; 
   rabbit: { name: (n) => `Rabbit ${n}`, role: "Mountain hare", color: "#baa58e" },
   bear: { name: () => "Bramble", role: "Black bear", color: "#645449" },
   dragon: { name: () => "Emberwing", role: "Red dragon", color: "#bb5444" },
+  wolf: { name: (n) => `Wolf ${n}`, role: "Wolf", color: "#7d8288" },
   stag: { name: () => "Rowan", role: "Spectral stag", color: "#9b998b" },
   crow: { name: (n) => `Crow ${n}`, role: "Crow bird", color: "#515c65" },
   butterfly: { name: (n) => `Butterfly ${n}`, role: "Butterfly", color: "#d88f79" },
@@ -49,7 +50,7 @@ const LABELS: Record<WildlifeKind, { name: (n: number) => string; role: string; 
 };
 
 const LIMITS: Record<WildlifeKind, number> = {
-  cat: 1, rat: 4, pigeon: 5, chicken: 4, fox: 1, rabbit: 3, bear: 1, dragon: 1, stag: 1, crow: 2, butterfly: 3, dog: 1, owl: 2, santa: 1,
+  cat: 1, rat: 4, pigeon: 5, chicken: 4, fox: 1, rabbit: 3, bear: 1, dragon: 1, wolf: 5, stag: 1, crow: 2, butterfly: 3, dog: 1, owl: 2, santa: 1,
   boar: 1, colossus: 1, frog: 6, duck: 3, cricket: 8,
 };
 
@@ -61,11 +62,11 @@ export class Ecology {
   threat: Actor | null = null;
   private serial = 0;
   private nextThinkAt = 0;
-  private next: Record<"rabbit" | "fox" | "bear" | "bird" | "butterfly" | "stag" | "dragon" | "owl" | "santa" | "sleigh" | "raider" | "dogVisit", number> = {
-    rabbit: 0, fox: 0, bear: 0, bird: 0, butterfly: 0, stag: 0, dragon: 0, owl: 0, santa: Infinity, sleigh: Infinity, raider: Infinity, dogVisit: Infinity,
+  private next: Record<"rabbit" | "fox" | "bear" | "bird" | "butterfly" | "stag" | "dragon" | "owl" | "santa" | "sleigh" | "raider" | "dogVisit" | "wolves", number> = {
+    rabbit: 0, fox: 0, bear: 0, bird: 0, butterfly: 0, stag: 0, dragon: 0, owl: 0, santa: Infinity, sleigh: Infinity, raider: Infinity, dogVisit: Infinity, wolves: Infinity,
   };
   private readonly delayed: Record<WildlifeKind, number[]> = {
-    cat: [], rat: [], pigeon: [], chicken: [], fox: [], rabbit: [], bear: [], dragon: [], stag: [], crow: [], butterfly: [],
+    cat: [], rat: [], pigeon: [], chicken: [], fox: [], rabbit: [], bear: [], dragon: [], wolf: [], stag: [], crow: [], butterfly: [],
     dog: [], owl: [], santa: [], boar: [], colossus: [], frog: [], duck: [], cricket: [],
   };
   private nextPuddleLifeAt = 0;
@@ -78,6 +79,7 @@ export class Ecology {
   private nextChirpAt = 0;
   private nextOwlHootAt = 0;
   private nextHowlAt = 0;
+  private nextWolfGrowlAt = 0;
   private maxRadius = 20;
   phase: Phase = "day";
   snowy = false;
@@ -129,19 +131,20 @@ export class Ecology {
     this.nextThinkAt = now;
   }
 
-  spawn(kind: WildlifeKind, options: { permanent?: boolean; lifetime?: number; position?: Vec2; mode?: Actor["mode"]; airborne?: boolean; fadeIn?: boolean; role?: string } = {}): Actor {
+  spawn(kind: WildlifeKind, options: { permanent?: boolean; lifetime?: number; position?: Vec2; mode?: Actor["mode"]; airborne?: boolean; fadeIn?: boolean; role?: string; name?: string } = {}): Actor {
     const { ctx } = this;
     const label = LABELS[kind];
     const number = ++this.serial;
     const id = `wildlife-${kind}-${number}`;
     const agent: Agent = {
-      id, name: label.name(number), role: options.role ?? (kind === "owl" && this.snowy ? "Snowy owl" : label.role), state: "idle", sessionId: id, kind: "pet", color: label.color,
+      id, name: options.name ?? label.name(number), role: options.role ?? (kind === "owl" && this.snowy ? "Snowy owl" : label.role), state: "idle", sessionId: id, kind: "pet", color: label.color,
       routine: kind === "cat" ? "Stalking rats along the market lane" : `Wandering near the ${kind}`,
     };
-    const mode = options.mode ?? (kind === "bear" || kind === "fox" || kind === "boar" || kind === "colossus" ? "incursion" : kind === "frog" || kind === "duck" || kind === "cricket" ? "puddle" : kind === "crow" || kind === "butterfly" || kind === "owl" ? "flying" : "roaming");
+    const mode = options.mode ?? (kind === "bear" || kind === "fox" || kind === "boar" || kind === "colossus" || kind === "wolf" ? "incursion" : kind === "frog" || kind === "duck" || kind === "cricket" ? "puddle" : kind === "crow" || kind === "butterfly" || kind === "owl" ? "flying" : "roaming");
     const actor = ctx.spawn(agent, { wildlife: kind, permanent: options.permanent, lifetime: options.lifetime, position: options.position, mode, airborne: options.airborne, fadeIn: options.fadeIn });
     if (kind === "bear") actor.hp = actor.maxHp = 120;
     if (kind === "boar") actor.hp = actor.maxHp = 100;
+    if (kind === "wolf") actor.hp = actor.maxHp = 70;
     if (kind === "colossus") actor.hp = actor.maxHp = 260;
     return actor;
   }
@@ -150,10 +153,12 @@ export class Ecology {
     if (!this.started) return false;
     if (kind === "bear") return this.beginBear();
     if (kind === "dragon") return this.beginDragon();
+    if (kind === "wolves") return this.beginWolfPack();
     if (kind === "santa") return this.beginSanta();
     if (kind === "boar" || kind === "colossus") return this.beginRaider(kind);
     if (kind === "attacker") {
       if (this.raining) return this.beginRaider();
+      if (this.phase === "night" && this.clearSky) return this.beginWolfPack();
       const options = this.ctx.random() < 0.5 ? [() => this.beginBear(), () => this.beginDragon()] : [() => this.beginDragon(), () => this.beginBear()];
       return options.some((begin) => begin());
     }
@@ -204,8 +209,11 @@ export class Ecology {
     const b = ctx.bounds;
     const reach = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.5 + 12;
     const start = { x: ctx.center.x + Math.cos(angle) * reach, z: ctx.center.z + Math.sin(angle) * reach };
-    const actor = this.spawn("dragon", { position: start, airborne: true, mode: "flying" });
-    this.dragonController.begin(actor, start);
+    const crystal = this.snowy;
+    const actor = this.spawn("dragon", crystal
+      ? { position: start, airborne: true, mode: "flying", role: "Crystal dragon", name: "Frostwing" }
+      : { position: start, airborne: true, mode: "flying" });
+    this.dragonController.begin(actor, start, crystal);
     ctx.sound("roar", start);
     this.next.dragon = ctx.now() + 145 + ctx.random() * 65;
     return true;
@@ -218,6 +226,31 @@ export class Ecology {
     if (!santa) return false;
     ctx.sound("jingle");
     this.next.santa = ctx.now() + 110 + ctx.random() * 70;
+    return true;
+  }
+
+  /** Night, no rain and no snow: the only time wolves come down from the hills. */
+  private get clearSky() {
+    return !this.raining && !this.snowy;
+  }
+
+  private beginWolfPack(): boolean {
+    const { ctx } = this;
+    if (this.all("wolf").length || this.phase !== "night" || !this.clearSky) return false;
+    const entry = ctx.rimEntry(0.3, ctx.landmark("watchtower") ?? ctx.center);
+    if (!entry) return false;
+    const size = 3 + Math.floor(ctx.random() * 3);
+    for (let index = 0; index < size; index += 1) {
+      const angle = (index / size) * Math.PI * 2 + ctx.random() * 0.5;
+      const spot = ctx.nav.nearestWalkable(entry.x + Math.cos(angle) * 1.3, entry.z + Math.sin(angle) * 1.3, 0.3, 3, true) ?? entry;
+      const wolf = this.spawn("wolf", { position: spot, lifetime: 130 });
+      if (index === 0) wolf.hp = wolf.maxHp = 90;
+      ctx.loco.route(wolf, ctx.landmark("market-stall") ?? ctx.center, { speed: "run" });
+    }
+    ctx.sound("howl", entry);
+    ctx.sound("wolfGrowl", entry);
+    this.nextWolfGrowlAt = ctx.now() + 3;
+    this.next.wolves = ctx.now() + 150 + ctx.random() * 120;
     return true;
   }
 
@@ -253,6 +286,8 @@ export class Ecology {
 
   private beginRain(now: number) {
     const { ctx } = this;
+    this.sendWolvesAway();
+    this.next.wolves = Infinity;
     const bear = this.one("bear");
     if (bear && bear.mode !== "exiting") this.leave(bear);
     const dragon = this.one("dragon");
@@ -279,6 +314,7 @@ export class Ecology {
     });
     this.next.raider = Infinity;
     this.next.dogVisit = Infinity;
+    if (this.phase === "night" && this.clearSky) this.next.wolves = now + 40 + ctx.random() * 40;
     this.delayed.dog.push(now + 8);
     this.next.rabbit = now + 12 + ctx.random() * 10;
     this.next.fox = now + 30 + ctx.random() * 20;
@@ -315,9 +351,12 @@ export class Ecology {
     const { ctx } = this;
     const now = ctx.now();
     if (on) {
+      this.sendWolvesAway();
+      this.next.wolves = Infinity;
       this.next.santa = this.phase === "day" ? now + 5 : Infinity;
       this.next.sleigh = this.phase === "night" ? now + 25 + ctx.random() * 70 : Infinity;
     } else {
+      if (this.phase === "night" && this.clearSky) this.next.wolves = now + 40 + ctx.random() * 40;
       this.next.santa = Infinity;
       this.next.sleigh = Infinity;
       const santa = this.one("santa");
@@ -334,6 +373,7 @@ export class Ecology {
     const { ctx } = this;
     this.nextOwlHootAt = now + 8 + ctx.random() * 6;
     this.nextHowlAt = now + 15 + ctx.random() * 25;
+    this.next.wolves = this.clearSky ? now + 25 + ctx.random() * 35 : Infinity;
     const bear = this.one("bear");
     if (bear && bear.mode !== "exiting") this.leave(bear);
     const dragon = this.one("dragon");
@@ -357,6 +397,8 @@ export class Ecology {
   private beginDay(now: number) {
     const { ctx } = this;
     this.all("owl").forEach((owl) => ctx.remove(owl, { fade: 1.2 }));
+    this.sendWolvesAway();
+    this.next.wolves = Infinity;
     this.nightWatch.end();
     this.next.bear = Math.max(this.next.bear, now + 70 + ctx.random() * 50);
     this.next.dragon = Math.max(this.next.dragon, now + 150 + ctx.random() * 60);
@@ -418,7 +460,7 @@ export class Ecology {
     const { ctx } = this;
     if (actor.mode === "flying" || actor.airborne || actor.mode === "dying") return;
     const distance = groundDistance(actor, threat);
-    const safe = threat.wildlife === "dragon" ? 14 : threat.wildlife === "colossus" ? 12 : threat.wildlife === "bear" || threat.wildlife === "boar" ? 10 : 5.5;
+    const safe = threat.wildlife === "dragon" ? 14 : threat.wildlife === "colossus" ? 12 : threat.wildlife === "bear" || threat.wildlife === "boar" ? 10 : threat.wildlife === "wolf" ? 8 : 5.5;
     if (distance >= safe) {
       if (actor.mode === "fleeing" && !actor.moving) {
         actor.mode = "roaming";
@@ -507,10 +549,12 @@ export class Ecology {
     const dragon = this.one("dragon");
     const bear = this.one("bear");
     const raider = this.one("colossus") ?? this.one("boar");
+    const wolf = this.all("wolf").find((candidate) => candidate.mode !== "exiting" && candidate.mode !== "dying") ?? null;
     const next = dragon && this.dragonController.isThreatening(dragon)
       ? dragon
       : raider && raider.mode !== "exiting" && raider.mode !== "dying" ? raider
-        : bear && bear.mode !== "exiting" ? bear : null;
+        : wolf ? wolf
+          : bear && bear.mode !== "exiting" ? bear : null;
     if (next === this.threat) return;
     const was = this.threat;
     this.threat = next;
@@ -551,6 +595,7 @@ export class Ecology {
     }
     if (!night && this.snowy && !this.one("santa") && now >= this.next.santa) this.beginSanta();
     if (night && this.snowy && now >= this.next.sleigh) this.beginSleigh();
+    if (night && this.clearSky && !this.all("wolf").length && now >= this.next.wolves) this.beginWolfPack();
     if (!night && dry && now >= this.next.bird) {
       const flock = 1 + Math.floor(ctx.random() * 3);
       for (let index = 0; index < flock; index += 1) {
@@ -575,6 +620,7 @@ export class Ecology {
     this.updateFox(now);
     this.updateBear(now);
     this.updateRaider(now);
+    this.updateWolves(now);
     this.updatePuddleLife(now);
     this.refreshThreat(now);
     this.reactToThreat(animals, now);
@@ -584,8 +630,8 @@ export class Ecology {
   }
 
   /** The nearest thing the dog should bark at: a bear or dragon in the village, or a fox coming close. */
-  private dogDanger(dog: Actor): { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" } | null {
-    const candidates: Array<{ actor: Actor; kind: "bear" | "dragon" | "fox" | "boar" | "colossus"; reach: number }> = [];
+  private dogDanger(dog: Actor): { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" | "wolf" } | null {
+    const candidates: Array<{ actor: Actor; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" | "wolf"; reach: number }> = [];
     const boar = this.one("boar");
     const colossus = this.one("colossus");
     if (boar && boar.mode !== "dying") candidates.push({ actor: boar, kind: "boar", reach: 26 });
@@ -594,9 +640,12 @@ export class Ecology {
     const dragon = this.one("dragon");
     const fox = this.one("fox");
     if (bear && bear.mode !== "dying") candidates.push({ actor: bear, kind: "bear", reach: 26 });
+    this.all("wolf").forEach((wolf) => {
+      if (wolf.mode !== "dying") candidates.push({ actor: wolf, kind: "wolf", reach: 30 });
+    });
     if (dragon) candidates.push({ actor: dragon, kind: "dragon", reach: 45 });
     if (fox && fox.mode !== "dying") candidates.push({ actor: fox, kind: "fox", reach: 11 });
-    let best: { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" } | null = null;
+    let best: { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" | "wolf" } | null = null;
     candidates.forEach((candidate) => {
       const distance = groundDistance(dog, candidate.actor);
       if (distance > candidate.reach) return;
@@ -686,14 +735,14 @@ export class Ecology {
     else this.dogDay(dog, now);
   }
 
-  private guardAgainst(dog: Actor, danger: { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" }, now: number) {
+  private guardAgainst(dog: Actor, danger: { actor: Actor; distance: number; kind: "bear" | "dragon" | "fox" | "boar" | "colossus" | "wolf" }, now: number) {
     const { ctx } = this;
     const threat = danger.actor;
     dog.alerted = true;
     dog.followId = undefined;
     dog.nextDecisionAt = now + 1.2;
     dog.faceTarget = { x: threat.object.position.x, z: threat.object.position.z };
-    const standoff = danger.kind === "bear" ? 7 : danger.kind === "fox" ? 4.5 : 9;
+    const standoff = danger.kind === "bear" || danger.kind === "wolf" ? 7 : danger.kind === "fox" ? 4.5 : 9;
     const away = new THREE.Vector2(dog.object.position.x - threat.object.position.x, dog.object.position.z - threat.object.position.z);
     if (away.lengthSq() < 0.01) away.set(1, 0);
     away.normalize();
@@ -852,9 +901,65 @@ export class Ecology {
     actor.preyId = undefined;
     actor.lifetimeEndsAt = ctx.now() + 40;
     const exit = ctx.rimExit({ x: actor.object.position.x, z: actor.object.position.z }, actor.species.radius);
-    if (!exit || !ctx.loco.route(actor, exit, { speed: actor.species.key === "bear" ? actor.species.walk * 1.5 : actor.species.key === "boar" ? actor.species.run * 0.7 : "walk", onArrive: () => ctx.remove(actor) })) {
+    if (!exit || !ctx.loco.route(actor, exit, { speed: actor.species.key === "bear" ? actor.species.walk * 1.5 : actor.species.key === "wolf" ? actor.species.run * 0.8 : actor.species.key === "boar" ? actor.species.run * 0.7 : "walk", onArrive: () => ctx.remove(actor) })) {
       ctx.remove(actor);
     }
+  }
+
+  private sendWolvesAway() {
+    this.all("wolf").forEach((wolf) => {
+      if (wolf.mode !== "exiting" && wolf.mode !== "dying") {
+        wolf.faceTarget = null;
+        this.leave(wolf);
+      }
+    });
+  }
+
+  /** The pack runs down the villagers; the lead wolf stands and fights the guards, and when it falls the pack runs off. */
+  private updateWolves(now: number) {
+    const { ctx } = this;
+    const pack = this.all("wolf").filter((wolf) => wolf.mode !== "exiting" && wolf.mode !== "dying" && !wolf.disposed);
+    if (!pack.length) return;
+    if (this.phase !== "night" || !this.clearSky) {
+      this.sendWolvesAway();
+      return;
+    }
+    const lead = pack[0];
+    const defenders = [...ctx.actors.values()].filter((actor) => actor.soldier && !actor.archer && !actor.disposed);
+    const exhausted = (lead.hp ?? 1) <= 0 || (this.combat.engaged && now - lead.bornAt > 50) || now - lead.bornAt > 75;
+    if (exhausted) {
+      this.sendWolvesAway();
+      return;
+    }
+    const prey = [...ctx.actors.values()].filter((actor) =>
+      actor.kind === "villager" && !actor.soldier && !actor.worldActor && !actor.airborne && actor.mode !== "dying" && actor.mode !== "leaving");
+    pack.forEach((wolf) => {
+      const close = defenders.filter((guard) => groundDistance(guard, wolf) < wolf.species.radius + guard.species.radius + 1.8);
+      if (close.length) {
+        if (wolf.moving) ctx.loco.stop(wolf);
+        wolf.faceTarget = { x: close[0].object.position.x, z: close[0].object.position.z };
+        return;
+      }
+      if (wolf.faceTarget && !this.combat.engaged) wolf.faceTarget = null;
+      if (wolf !== lead && now >= wolf.nextDecisionAt) {
+        wolf.nextDecisionAt = now + 0.7;
+        const target = prey.sort((a, b) => groundDistance(a, wolf) - groundDistance(b, wolf))[0];
+        if (target) {
+          ctx.loco.route(wolf, { x: target.object.position.x, z: target.object.position.z }, { speed: "run" });
+          if (groundDistance(target, wolf) < 5 && now >= this.nextWolfGrowlAt) {
+            this.nextWolfGrowlAt = now + 3 + ctx.random() * 2.5;
+            ctx.sound("wolfGrowl", { x: wolf.object.position.x, z: wolf.object.position.z });
+          }
+          return;
+        }
+      }
+      if (!wolf.moving && now >= wolf.nextDecisionAt) {
+        wolf.nextDecisionAt = now + 1.5 + ctx.random() * 2;
+        const centre = ctx.landmark("market-stall") ?? ctx.center;
+        const spot = ctx.nav.randomCell(() => ctx.random(), wolf.species.radius, (point) => Math.hypot(point.x - centre.x, point.z - centre.z) < 10);
+        if (spot) ctx.loco.route(wolf, spot, { speed: "run" });
+      }
+    });
   }
 
   /** The thorn boar charges the defenders and the root colossus lumbers after them until they drive it off. */
@@ -1038,7 +1143,7 @@ export class Ecology {
     if (threat) {
       const dragon = threat.wildlife === "dragon";
       animals.forEach((animal) => {
-        if (animal === threat || animal.wildlife === "dog" || (animal.wildlife && ["bear", "dragon", "boar", "colossus", "frog", "duck", "cricket"].includes(animal.wildlife))) return;
+        if (animal === threat || animal.wildlife === "dog" || (animal.wildlife && ["bear", "dragon", "wolf", "boar", "colossus", "frog", "duck", "cricket"].includes(animal.wildlife))) return;
         this.flee(animal, threat, now, dragon && animal.wildlife === "pigeon");
       });
       ctx.actors.forEach((actor) => {
@@ -1048,7 +1153,7 @@ export class Ecology {
       return;
     }
     ctx.actors.forEach((actor) => {
-      if (actor.mode !== "fleeing" || !(actor.threatId?.startsWith("wildlife-bear-") || actor.threatId?.startsWith("wildlife-dragon-") || actor.threatId?.startsWith("wildlife-boar-") || actor.threatId?.startsWith("wildlife-colossus-"))) return;
+      if (actor.mode !== "fleeing" || !(actor.threatId?.startsWith("wildlife-bear-") || actor.threatId?.startsWith("wildlife-dragon-") || actor.threatId?.startsWith("wildlife-boar-") || actor.threatId?.startsWith("wildlife-colossus-") || actor.threatId?.startsWith("wildlife-wolf-"))) return;
       actor.mode = "roaming";
       actor.threatId = undefined;
       const home = actor.home ?? ctx.center;
@@ -1060,14 +1165,14 @@ export class Ecology {
   private updateScreams(now: number) {
     const { ctx } = this;
     const threat = this.threat;
-    if (!threat || (threat.wildlife !== "dragon" && threat.wildlife !== "bear")) {
+    if (!threat || (threat.wildlife !== "dragon" && threat.wildlife !== "bear" && threat.wildlife !== "wolf")) {
       this.screamAt.clear();
       return;
     }
     ctx.actors.forEach((actor) => {
       const screaming = !actor.disposed && shouldVillagerScream({
         kind: actor.kind, soldier: actor.soldier, worldActor: actor.worldActor, mode: actor.mode, moving: actor.moving,
-        distance: groundDistance(actor, threat), threat: threat.wildlife as "bear" | "dragon",
+        distance: groundDistance(actor, threat), threat: threat.wildlife as "bear" | "dragon" | "wolf",
       });
       if (!screaming) {
         this.screamAt.delete(actor.id);
@@ -1088,22 +1193,26 @@ export class Ecology {
     const dragon = this.one("dragon");
     const attackers = [
       bear && bear.mode !== "dying" ? bear : null,
+      ...this.all("wolf").map((wolf) => (wolf.mode !== "dying" && wolf.mode !== "exiting" ? wolf : null)),
       ...[this.one("boar"), this.one("colossus")].map((raider) => (raider && raider.mode !== "dying" ? raider : null)),
       dragon && !dragon.airborne ? dragon : null,
     ].filter((actor): actor is Actor => actor !== null);
     for (const attacker of attackers) {
       for (const target of ctx.actors.values()) {
         if (target === attacker || target.kind === "agent" || target.soldier || target.airborne || target.mode === "dying") continue;
-        if (target.wildlife && ["bear", "dragon", "dog", "boar", "colossus", "frog", "duck", "cricket"].includes(target.wildlife)) continue;
+        if (target.wildlife && ["bear", "dragon", "wolf", "dog", "boar", "colossus", "frog", "duck", "cricket"].includes(target.wildlife)) continue;
         const contact = attacker.species.radius + target.species.radius + 0.3;
         if (groundDistance(attacker, target) < contact) {
           attacker.preyId = target.id;
           ctx.knockDown(target);
           ctx.shake(attacker.wildlife === "dragon" ? 0.3 : 0.12);
+          if (attacker.wildlife === "wolf" && now >= this.nextWolfGrowlAt) {
+            this.nextWolfGrowlAt = now + 3 + ctx.random() * 2.5;
+            ctx.sound("wolfGrowl", { x: attacker.object.position.x, z: attacker.object.position.z });
+          }
         }
       }
     }
-    void now;
   }
 
   private expireLifetimes(now: number) {
