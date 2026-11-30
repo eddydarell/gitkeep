@@ -21,6 +21,18 @@ interface GltfJson {
 
 /** Decodes a plain (uncompressed) GLB into a THREE node tree with geometry, for tests and tooling. */
 export function loadGlbAsObject(url: URL): THREE.Group {
+  // Mirrors GLTFLoader.createUniqueName: the first use keeps the name, later ones get "_1", "_2", ...
+  const used = new Map<string, number>();
+  const uniqueName = (original: string) => {
+    const sanitized = THREE.PropertyBinding.sanitizeNodeName(original);
+    if (used.has(sanitized)) {
+      const next = used.get(sanitized)! + 1;
+      used.set(sanitized, next);
+      return `${sanitized}_${next}`;
+    }
+    used.set(sanitized, 0);
+    return sanitized;
+  };
   const file = readFileSync(url);
   const jsonLength = file.readUInt32LE(12);
   const json = JSON.parse(file.toString("utf8", 20, 20 + jsonLength)) as GltfJson;
@@ -62,7 +74,7 @@ export function loadGlbAsObject(url: URL): THREE.Group {
     } else {
       object = new THREE.Group();
     }
-    object.name = node.name ?? "";
+    object.name = uniqueName(node.name ?? "");
     if (node.matrix) {
       object.matrix.fromArray(node.matrix);
       object.matrix.decompose(object.position, object.quaternion, object.scale);

@@ -126,7 +126,7 @@ export class Ecology {
   private beginBear(): boolean {
     const { ctx } = this;
     if (this.one("bear")) return false;
-    const entry = ctx.rimEntry(0.62, ctx.center);
+    const entry = ctx.rimEntry(0.62, ctx.landmark("watchtower") ?? ctx.center);
     if (!entry) return false;
     const bear = this.spawn("bear", { position: entry, lifetime: 95 });
     bear.mode = "incursion";
@@ -171,7 +171,7 @@ export class Ecology {
     const { ctx } = this;
     if (!actor.wildlife) return;
     const now = ctx.now();
-    if (actor.wildlife === "fox") this.next.fox = now + 12 + ctx.random() * 8;
+    if (actor.wildlife === "fox") this.next.fox = now + 50 + ctx.random() * 35;
     if (this.threat === actor) this.refreshThreat(now);
     if (respawnAfter !== undefined) this.delayed[actor.wildlife].push(now + respawnAfter);
   }

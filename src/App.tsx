@@ -87,6 +87,22 @@ function formatTime(value: string) {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
 
+const ACTIVITY_PHRASE: Record<AgentActivity, string> = {
+  idle: "is resting", thinking: "is thinking", writing: "is writing a reply", reading: "is reading the codebase",
+  editing: "is editing code", shell: "is running a command", web: "is browsing the web", todo: "is updating the plan",
+  skill: "is casting a skill", subagent: "is summoning an apprentice", compacting: "is tidying its memory",
+  working: "is working", permission: "is waiting for your approval",
+};
+
+/** Plain-language description of an event, built only from its neutral activity. */
+function describeEntry(entry: ChronicleEntry) {
+  if (entry.activity && /tool|text|reasoning|step|skill|compaction|shell|permission|retry/i.test(entry.summary)) {
+    const outcome = /tool success/i.test(entry.summary) ? "finished a tool call" : /tool failed/i.test(entry.summary) ? "had a tool call fail" : ACTIVITY_PHRASE[entry.activity];
+    return `${entry.agentName} ${outcome}`;
+  }
+  return entry.summary;
+}
+
 function stateLabel(state: string) {
   return ({ thinking: "Thinking", working: "At work", idle: "Idle", attention: "Needs attention", complete: "Complete" } as Record<string, string>)[state] ?? state;
 }
@@ -263,6 +279,7 @@ function App() {
       onReady: () => setSceneReady(true),
     });
     sceneRef.current = scene;
+    if (import.meta.env.DEV) (window as unknown as { __gitkeep?: SceneHandle }).__gitkeep = scene;
     const observer = new ResizeObserver(() => scene.resize());
     observer.observe(canvasRef.current);
     scene.resize();
@@ -532,7 +549,7 @@ function App() {
                 <div className="inspector-section"><span className="inspector-label">RECENT ACTIVITY</span>
                   {selectedChronicle.length ? selectedChronicle.map((entry) => {
                     const Icon = ACTIVITY_ICONS[entry.activity ?? "working"];
-                    return <div className="mini-event" key={entry.id}><Icon size={12} /><span>{entry.summary}</span><small>{formatTime(entry.at)}</small></div>;
+                    return <div className="mini-event" key={entry.id}><Icon size={12} /><span>{describeEntry(entry)}</span><small>{formatTime(entry.at)}</small></div>;
                   }) : <p className="cost-note"><MessageSquare size={11} />Private prompts and reasoning are never stored.</p>}
                 </div>
               )}
@@ -552,7 +569,7 @@ function App() {
                   if (target) follow(target);
                 }}>
                   <div className="event-rail"><span className={`event-dot event-${entry.state}`}><Icon size={10} /></span>{index < filteredChronicle.length - 1 && <i />}</div>
-                  <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{entry.summary}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
+                  <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{describeEntry(entry)}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
                 </button>
               );
             }) : <div className="empty-state"><BookOpen size={20} /><strong>No activity yet</strong><span>Agent activity will appear here.</span></div>}

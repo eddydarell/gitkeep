@@ -99,7 +99,7 @@ export class DragonController {
       case "takeoff": this.takeoff(actor, state, delta, now); break;
       case "fly-out": this.flyOut(actor, state, delta, now); break;
     }
-    if (actor.airborne && actor.hp !== undefined && actor.hp <= (actor.maxHp ?? 1) * 0.3 &&
+    if (actor.airborne && actor.hp !== undefined && actor.hp <= (actor.maxHp ?? 1) * 0.2 &&
         state.phase !== "fly-out" && state.phase !== "takeoff") this.retreat(actor, state, now);
   }
 

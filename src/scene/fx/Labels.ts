@@ -24,6 +24,7 @@ interface LabelEntry {
   spec: LabelSpec;
   visible: boolean;
   signature: string;
+  size: { width: number; height: number } | null;
 }
 
 /** Crisp HTML labels that follow world positions, rendered above the canvas. */
@@ -40,6 +41,7 @@ export class Labels {
     const signature = JSON.stringify([spec.kind, spec.title, spec.subtitle, spec.chip, spec.chipTone, spec.selected, spec.health === undefined ? -1 : Math.round(spec.health * 50)]);
     if (signature === entry.signature) return;
     entry.signature = signature;
+    entry.size = null;
     entry.element.className = `scene-label scene-label-${spec.kind}${spec.selected ? " selected" : ""}`;
     entry.title.textContent = spec.title;
     entry.subtitle.textContent = spec.subtitle ?? "";
@@ -72,26 +74,51 @@ export class Labels {
     this.entries.delete(id);
   }
 
-  /** Projects every label; call once per frame after the camera has moved. */
+  /** Projects every label; call once per frame after the camera has moved. Overlapping tags are stacked apart. */
   update(camera: THREE.PerspectiveCamera, width: number, height: number) {
     const cameraPosition = camera.position;
+    const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const visible: Array<{ entry: LabelEntry; x: number; y: number; distance: number; scale: number; tall: boolean }> = [];
     this.entries.forEach((entry) => {
       this.projected.copy(entry.anchor).project(camera);
       const distance = cameraPosition.distanceTo(entry.anchor);
       const behind = this.projected.z > 1 || this.projected.z < -1;
-      const near = entry.spec.alwaysVisible ?? (entry.spec.kind === "agent" || entry.spec.kind === "apprentice" || entry.spec.kind === "threat" || entry.spec.kind === "guard");
-      const shown = !behind && (near || entry.spec.selected || distance < 13);
+      const prominent = entry.spec.alwaysVisible ?? (entry.spec.kind === "agent" || entry.spec.kind === "apprentice" || entry.spec.kind === "threat" || entry.spec.kind === "guard");
+      const shown = !behind && (prominent || entry.spec.selected || distance < 13);
       if (shown !== entry.visible) {
         entry.visible = shown;
         entry.element.style.display = shown ? "" : "none";
       }
       if (!shown) return;
-      const x = (this.projected.x * 0.5 + 0.5) * width;
-      const y = (-this.projected.y * 0.5 + 0.5) * height;
-      const scale = THREE.MathUtils.clamp(26 / Math.max(distance, 8), 0.78, 1.15);
-      entry.element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
-      entry.element.style.zIndex = String(Math.round(1000 - distance * 10));
+      visible.push({
+        entry,
+        x: (this.projected.x * 0.5 + 0.5) * width,
+        y: (-this.projected.y * 0.5 + 0.5) * height,
+        distance,
+        scale: THREE.MathUtils.clamp(26 / Math.max(distance, 8), 0.78, 1.15),
+        tall: prominent || Boolean(entry.spec.selected),
+      });
     });
+    // Nearest and most important tags claim their spot first; later ones are nudged upward.
+    visible.sort((a, b) => Number(b.tall) - Number(a.tall) || a.distance - b.distance);
+    for (const item of visible) {
+      const { entry } = item;
+      if (!entry.size) entry.size = { width: entry.element.offsetWidth || 120, height: entry.element.offsetHeight || 36 };
+      const w = entry.size.width * item.scale;
+      const h = entry.size.height * item.scale;
+      let y = item.y;
+      if (item.tall) {
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          const rect = { left: item.x - w / 2, right: item.x + w / 2, top: y - h, bottom: y };
+          const clash = placed.find((other) => rect.left < other.right && rect.right > other.left && rect.top < other.bottom && rect.bottom > other.top);
+          if (!clash) break;
+          y = clash.top - 4;
+        }
+        placed.push({ left: item.x - w / 2, right: item.x + w / 2, top: y - h, bottom: y });
+      }
+      entry.element.style.transform = `translate(${item.x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${item.scale.toFixed(3)})`;
+      entry.element.style.zIndex = String(Math.round(1000 - item.distance * 10));
+    }
   }
 
   dispose() {
@@ -117,7 +144,7 @@ export class Labels {
     element.style.display = "none";
     this.container.appendChild(element);
     const entry: LabelEntry = {
-      element, title, subtitle, chip, bar, fill, anchor: new THREE.Vector3(), spec, visible: false, signature: "",
+      element, title, subtitle, chip, bar, fill, anchor: new THREE.Vector3(), spec, visible: false, signature: "", size: null,
     };
     this.entries.set(id, entry);
     return entry;

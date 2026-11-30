@@ -20,6 +20,7 @@ export class AnimRig {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private locomotion: LocomotionState | "other" = "other";
   private busy = false;
+  private dead = false;
   private clock = 0;
   private holdUntil = 0;
   private readonly walkReference: number;
@@ -56,6 +57,7 @@ export class AnimRig {
   }
 
   play(name: string, options: { fade?: number; speed?: number; randomPhase?: boolean; once?: boolean; hold?: number; onDone?: () => void } = {}) {
+    if (this.dead) return;
     const clip = this.clip(name) ?? this.clip("idle") ?? this.clips[0];
     if (!clip) return;
     const fade = options.fade ?? 0.25;
@@ -102,7 +104,7 @@ export class AnimRig {
 
   /** Chooses idle, walk or run from the real ground speed and matches stride to it. */
   locomote(speed: number) {
-    if (this.busy || this.clock < this.holdUntil) return;
+    if (this.dead || this.busy || this.clock < this.holdUntil) return;
     const midpoint = (this.walkReference + this.runReference) / 2;
     const wasMoving = this.locomotion === "walk" || this.locomotion === "run";
     const target: LocomotionState = speed < (wasMoving ? 0.1 : 0.2) ? "idle" : speed < midpoint ? "walk" : "run";
@@ -122,11 +124,14 @@ export class AnimRig {
   }
 
   update(delta: number) {
+    if (this.dead) return;
     this.clock += delta;
     this.mixer.update(delta);
   }
 
   dispose() {
+    if (this.dead) return;
+    this.dead = true;
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
   }

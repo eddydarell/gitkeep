@@ -5,7 +5,8 @@ export type NavCategory = "ground" | "path" | "water" | "skip" | "obstacle";
 
 /** Classifies a mesh by the names of the nodes it hangs from (child to root order). */
 export function classifyNavNode(names: string[]): NavCategory {
-  const lower = names.map((name) => name.toLowerCase());
+  // GLTFLoader renames duplicate nodes ("stone_12"), so ignore trailing counters.
+  const lower = names.map((name) => name.toLowerCase().replace(/[._]\d+$/, ""));
   if (lower.some((name) => name === "terrain-water")) return "water";
   if (lower.some((name) => /^path-stone-[ab]$/.test(name))) return "path";
   if (lower.some((name) => name === "grass-terrain-blob")) return "ground";

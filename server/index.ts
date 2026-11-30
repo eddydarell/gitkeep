@@ -62,6 +62,17 @@ async function tracker(): Promise<UsageTracker> {
   return usageTracker;
 }
 
+let usageRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Re-reads running totals from OpenCode, at most every few seconds, so costs stay close to live. */
+function scheduleUsageRefresh() {
+  if (usageRefreshTimer) return;
+  usageRefreshTimer = setTimeout(() => {
+    usageRefreshTimer = null;
+    void updateAllVillages().then(pushSnapshot).catch(() => undefined);
+  }, 2500);
+}
+
 function schedulePersist() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
@@ -73,10 +84,24 @@ function schedulePersist() {
   }, 2000);
 }
 
+let pricesLoadedAt = 0;
+let pricesLoading: Promise<void> | null = null;
+
 async function refreshPrices() {
   const active = await tracker();
   const prices = await loadModelPrices();
-  if (prices.length) active.setPrices(prices);
+  if (prices.length) {
+    active.setPrices(prices);
+    pricesLoadedAt = Date.now();
+  }
+}
+
+/** Loads model pricing when missing or older than 30 minutes; concurrent callers share one request. */
+async function ensurePrices() {
+  const active = await tracker();
+  if (active.priceCount > 0 && Date.now() - pricesLoadedAt < 30 * 60_000) return;
+  pricesLoading ??= refreshPrices().finally(() => { pricesLoading = null; });
+  await pricesLoading;
 }
 
 async function currentSnapshot() {
@@ -87,6 +112,7 @@ async function currentSnapshot() {
 async function updateAllVillages() {
   const store = await readStore();
   const active = await tracker();
+  await ensurePrices();
   const previousAgents = agents;
   const results = await Promise.all(store.villages.map(async (village) => {
     const listed = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 })
@@ -143,10 +169,8 @@ async function handleOpenCodeEvent(input: unknown) {
   if (!lookup && !eventDirectory) return;
 
   const active = await tracker();
-  if (info.usage) {
-    active.apply(sessionId, info.usage.tokens, info.usage.costUsd, info.model ?? lookup?.model);
-    schedulePersist();
-  }
+  // Usage events describe a single step, not running totals; refresh the authoritative totals soon.
+  if (info.usage) scheduleUsageRefresh();
   const state = info.state;
   const nextOutcome = info.outcome ? { lastOutcome: info.outcome, lastOutcomeAt: Date.now() } : {};
   const usage = active.session(sessionId);
@@ -162,10 +186,6 @@ async function handleOpenCodeEvent(input: unknown) {
       model: info.model ?? agent.model,
       parentSessionId: info.parentSessionId ?? agent.parentSessionId,
       role: info.role && agent.role === "Coding agent" ? info.role : agent.role,
-      tokens: info.usage?.tokens ?? agent.tokens,
-      inputTokens: info.usage?.tokens.input ?? agent.inputTokens,
-      outputTokens: info.usage?.tokens.output ?? agent.outputTokens,
-      reportedCostUsd: info.usage?.costUsd ?? agent.reportedCostUsd,
       estimatedCostUsd: usage ? usage.estimatedUsd : agent.estimatedCostUsd,
       ...nextOutcome,
     };
@@ -223,7 +243,6 @@ async function connectStream() {
   try {
     openCodeStream = await subscribeEvents(handleOpenCodeEvent);
     reconnecting = false;
-    await refreshPrices();
     await updateAllVillages();
     await pushSnapshot();
     openCodeStream.done.catch(async () => {

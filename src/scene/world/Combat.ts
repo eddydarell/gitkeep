@@ -193,14 +193,12 @@ export class Combat {
       guard.mode = "leaving";
       guard.faceTarget = null;
       guard.tilt.rotation.x = 0;
-      ctx.loco.route(guard, tower, {
-        speed: "run",
-        onArrive: () => ctx.remove(guard, { fade: 0.9 }),
-      });
+      guard.leaveDeadline = ctx.now() + 30;
+      const spot = ctx.loco.freeSpot(tower, guard, 5) ?? tower;
+      const leave = () => ctx.remove(guard, { fade: 0.9 });
+      if (!ctx.loco.route(guard, spot, { speed: "run", onArrive: leave })) leave();
     });
-    const leaving = this.guards;
     this.guards = [];
-    window.setTimeout(() => leaving.forEach((guard) => { if (!guard.disposed) ctx.remove(guard, { fade: 0.4 }); }), 14000);
   }
 
   /** Called when the dragon's fire reaches someone. */
@@ -406,7 +404,7 @@ export class Combat {
       this.shoot(guard, threat);
     } else if (fight.phase === "release" && now - fight.phaseStartedAt > 0.3) {
       fight.phase = "ready";
-      fight.nextAttackAt = now + 1.4 + Math.random() * 1.1;
+      fight.nextAttackAt = now + 2.4 + Math.random() * 1.6;
     }
     this.poseGuard(guard, fight.phase === "draw" ? DRAW_POSE : fight.phase === "release" ? RELEASE_POSE : DRAW_POSE, delta);
   }
@@ -445,7 +443,7 @@ export class Combat {
       let remove = arrow.age > 3.5;
       if (threat && threat.airborne && arrow.mesh.position.distanceTo(threat.object.position.clone().setY(threat.object.position.y + 0.8)) < 1.7) {
         remove = true;
-        if (threat.hp !== undefined) threat.hp = Math.max(0, threat.hp - (7 + Math.random() * 4));
+        if (threat.hp !== undefined) threat.hp = Math.max(0, threat.hp - (3.2 + Math.random() * 1.6));
         threat.hitFlash = 0.2;
         ctx.sparks.burst(arrow.mesh.position, 8, { spread: 3, life: 0.4, size: 0.14, color: 0xffb36a, gravity: 3 });
       } else if (arrow.mesh.position.y < ctx.worldHeight(arrow.mesh.position.x, arrow.mesh.position.z, 0)) {

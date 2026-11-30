@@ -74,7 +74,23 @@ export interface SceneHandle {
   update: (agents: Agent[], selectedId: string | null, mode: "overview" | "follow", underAttack: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
   triggerWildlife: (trigger: WildlifeTrigger) => boolean;
+  /** Positions and invariants for tests and diagnostics. */
+  debug: () => SceneDebug;
+  /** Runs the simulation without rendering; for tests and diagnostics. */
+  advance: (seconds: number, step?: number) => void;
+  /** Moves the camera close to an actor; for tests and diagnostics. */
+  focusDebug: (id: string, distance?: number, azimuth?: number) => boolean;
   dispose: () => void;
+}
+
+export interface SceneDebug {
+  ready: boolean;
+  time: number;
+  actors: Array<{ id: string; kind: string; mode: string; x: number; y: number; z: number; ground: number; walkable: boolean; airborne: boolean; moving: boolean; speed: number; wildlife?: string; activity?: string; fade: number; loaded: boolean; hp?: number; phase?: string; archer?: boolean; soldier?: boolean; altitude?: number }>;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  landmarks: Record<string, Vec2 | null>;
+  center: Vec2;
+  grid?: { minX: number; maxX: number; minZ: number; maxZ: number; walkable: number; source: Record<string, number> };
 }
 
 export interface SceneCallbacks {
@@ -99,9 +115,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xa9c2be);
-  scene.fog = new THREE.Fog(0xa9c2be, 46, 100);
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 140);
-  camera.position.set(17, 21, 19);
+  scene.fog = new THREE.Fog(0xa9c2be, 70, 150);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 220);
+  camera.position.set(17, 36, 25);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
@@ -143,7 +159,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   controls.target.set(0, 0.6, 0);
   controls.maxPolarAngle = Math.PI * 0.48;
   controls.minDistance = 5;
-  controls.maxDistance = 48;
+  controls.maxDistance = 75;
   controls.zoomToCursor = true;
 
   const raycaster = new THREE.Raycaster();
@@ -183,6 +199,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let bounds = { minX: -20, maxX: 20, minZ: -20, maxZ: 20 };
   let rimCache: Vec2[] = [];
   const landmarkCache = new Map<string, Vec2 | null>();
+  let sourceCounts: Record<string, number> = {};
   const civilianRespawns = new Map<string, { at: number; agent: Agent }>();
 
   const now = () => simTime;
@@ -726,7 +743,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       };
     } else if (actor.wildlife === "bear" || actor.wildlife === "dragon") {
       spec = {
-        kind: "threat", title: actor.name, subtitle: actor.role, chip: actor.hp !== undefined && actor.hp < (actor.maxHp ?? 1) ? "Wounded" : "Rampaging",
+        kind: "threat", title: actor.name, subtitle: actor.role, chip: actor.hp !== undefined && actor.hp < (actor.maxHp ?? 1) * 0.7 ? "Wounded" : "Rampaging",
         chipTone: "danger", health: actor.hp !== undefined && actor.maxHp ? actor.hp / actor.maxHp : undefined,
       };
     } else if (actor.kind === "villager" && !actor.soldier) {
@@ -787,6 +804,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       removeActor(actor, { fade: 0.5 });
     }
     loco.step(actor, delta, simTime);
+    if (actor.disposed) return;
     if (actor.rig) actor.rig.locomote(actor.speed);
     if (actor.species.key === "hare") {
       actor.tilt.position.y = actor.speed > 0.8 ? Math.abs(Math.sin(simTime * 11 + actor.phase)) * 0.11 * Math.min(1, actor.speed / 2.5) : 0;
@@ -895,6 +913,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       source = fallbackNavSource();
     }
 
+    sourceCounts = { ground: source.ground.length / 9, paths: source.paths.length / 9, obstacles: source.obstacles.length / 9, water: source.water.length / 9 };
     nav = NavGrid.build(source);
     const well = navigation?.landmarks.get("well") ?? new THREE.Vector3(4, 0, 1);
     const hallPoint = navigation?.landmarks.get("house-two-story") ?? new THREE.Vector3(-4, 0, -8);
@@ -985,6 +1004,40 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       syncAgents(agents);
     },
     triggerWildlife: (trigger) => (ready ? ecology.trigger(trigger) : false),
+    focusDebug: (id, distance = 5, azimuth = 0.6) => {
+      const actor = actors.get(id) ?? [...actors.values()].find((item) => item.wildlife === id || item.name === id);
+      if (!actor) return false;
+      const target = new THREE.Vector3(actor.object.position.x, actor.object.position.y + actor.species.height * 0.55, actor.object.position.z);
+      controls.target.copy(target);
+      camera.position.set(target.x + Math.sin(azimuth) * distance, target.y + distance * 0.62, target.z + Math.cos(azimuth) * distance);
+      controls.update();
+      return true;
+    },
+    advance: (seconds, step = 0.05) => {
+      if (!ready) return;
+      for (let elapsed = 0; elapsed < seconds; elapsed += step) {
+        simTime += step;
+        simulate(step);
+      }
+    },
+    debug: () => ({
+      ready,
+      time: simTime,
+      bounds,
+      center,
+      grid: nav ? { minX: nav.minX, maxX: nav.maxX, minZ: nav.minZ, maxZ: nav.maxZ, walkable: nav.cellsFor(0.4).length, source: sourceCounts } : undefined,
+      landmarks: Object.fromEntries(["house-two-story", "blacksmith", "tavern", "chapel", "watchtower", "windmill", "cottage-small", "well", "market-stall", "gate"].map((name) => [name, ready ? landmark(name) : null])),
+      actors: [...actors.values()].map((actor) => ({
+        id: actor.id, kind: actor.kind, mode: actor.mode,
+        x: actor.object.position.x, y: actor.object.position.y, z: actor.object.position.z,
+        ground: nav ? nav.groundAt(actor.object.position.x, actor.object.position.z, 0) : 0,
+        walkable: nav ? nav.isWalkable(actor.object.position.x, actor.object.position.z, actor.species.radius * 0.5) : false,
+        airborne: actor.airborne, moving: actor.moving, speed: actor.speed, wildlife: actor.wildlife,
+        activity: actor.kind === "agent" ? agentActivity(actor) : undefined, fade: actor.fade, loaded: actor.loaded,
+        hp: actor.hp, phase: actor.dragon?.phase ?? actor.fight?.phase, archer: actor.archer, soldier: actor.soldier,
+        altitude: actor.airborne ? actor.object.position.y - (nav ? nav.groundAt(actor.object.position.x, actor.object.position.z, 0) : 0) : undefined,
+      })),
+    }),
     setPlaybackSpeed: (speed) => { playbackSpeed = speed; },
     dispose: () => {
       disposed = true;

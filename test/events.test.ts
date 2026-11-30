@@ -111,3 +111,28 @@ test("token regressions never reduce totals", () => {
   assert.equal(tracker.session("s")!.tokens.input, 500);
   assert.equal(tracker.session("s")!.reportedUsd, 0.02);
 });
+
+test("a session first seen before pricing is restated once a price arrives, without crediting today", () => {
+  const data = fresh();
+  const tracker = new UsageTracker(data);
+  const tokens = { input: 1_000_000, output: 100_000, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+  tracker.apply("s", tokens, 1, model);
+  assert.equal(tracker.session("s")!.estimatedUsd, 0);
+  tracker.setPrices([{ key: "anthropic/claude-sonnet", price }]);
+  tracker.apply("s", { ...tokens, input: 1_000_100 }, 1, model);
+  assert.ok(Math.abs(tracker.session("s")!.estimatedUsd - estimateCost({ ...tokens, input: 1_000_100 }, price)) < 1e-9);
+  assert.ok(Math.abs(tracker.summary().today.estimatedUsd - 100 * 3 / 1_000_000) < 1e-9, "only growth since the baseline is credited to today, not the history");
+  tracker.apply("s", { ...tokens, input: 1_001_100 }, 1, model);
+  assert.ok(tracker.summary().today.estimatedUsd > 100 * 3 / 1_000_000, "later growth keeps being credited");
+});
+
+test("estimates follow the model that produced the tokens when a session switches models", () => {
+  const tracker = new UsageTracker(fresh());
+  const cheap = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  tracker.setPrices([{ key: "anthropic/claude-sonnet", price }, { key: "anthropic/claude-haiku", price: cheap }]);
+  const zero = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+  tracker.apply("s", zero, 0, model);
+  tracker.apply("s", { ...zero, input: 1_000_000 }, 0, model);
+  tracker.apply("s", { ...zero, input: 3_000_000 }, 0, { providerID: "anthropic", id: "claude-haiku" });
+  assert.ok(Math.abs(tracker.session("s")!.estimatedUsd - (3 + 2)) < 1e-9, "1M tokens at the sonnet price plus 2M at the haiku price");
+});

@@ -12,6 +12,8 @@ export interface SessionUsage {
   reportedUsd: number;
   estimatedUsd: number;
   modelKey?: string;
+  /** Tokens attributed to each model, so the estimate can always be recomputed from scratch. */
+  byModel?: Record<string, TokenCounts>;
 }
 
 export interface UsageDelta {
@@ -97,31 +99,41 @@ export class UsageTracker {
     return this.data.sessions[sessionId];
   }
 
+  private estimateSession(byModel: Record<string, TokenCounts>): number {
+    let total = 0;
+    for (const [key, tokens] of Object.entries(byModel)) {
+      const price = this.priceFor(key);
+      if (price) total += estimateCost(tokens, price);
+      else if (key !== "unknown") this.unpriced.add(key);
+    }
+    return total;
+  }
+
   /**
    * Records absolute totals for a session. The first observation sets a baseline and is not
-   * credited to the daily buckets; later growth is.
+   * credited to the daily buckets; later growth is. The estimate is recomputed from per-model
+   * tokens each time, so late prices, restarts and model switches all heal themselves.
    */
   apply(sessionId: string, tokens: TokenCounts, reportedUsd: number | undefined, model?: ModelIdentity, at = new Date()): UsageDelta | null {
     const key = modelKey(model);
-    const price = this.priceFor(key);
-    if (key && !price) this.unpriced.add(key);
-    const existing = this.data.sessions[sessionId];
+    let existing = this.data.sessions[sessionId];
     if (!existing) {
-      this.data.sessions[sessionId] = {
-        tokens: { ...tokens },
-        reportedUsd: reportedUsd ?? 0,
-        estimatedUsd: price ? estimateCost(tokens, price) : 0,
-        modelKey: key,
+      const byModel = { [key ?? "unknown"]: { ...tokens } };
+      this.data.sessions[sessionId] = existing = {
+        tokens: { ...tokens }, reportedUsd: reportedUsd ?? 0, estimatedUsd: 0, modelKey: key, byModel,
       };
+      existing.estimatedUsd = this.estimateSession(byModel);
       this.data.trackingSince ??= at.toISOString();
       return null;
     }
+    const attributed = key ?? existing.modelKey ?? "unknown";
+    existing.byModel ??= { [existing.modelKey ?? attributed]: { ...existing.tokens } };
     const grown = positiveDifference(tokens, existing.tokens);
     const reportedDelta = reportedUsd === undefined ? 0 : Math.max(0, reportedUsd - existing.reportedUsd);
-    const effectivePrice = price ?? this.priceFor(existing.modelKey);
-    if (!effectivePrice && (key ?? existing.modelKey)) this.unpriced.add((key ?? existing.modelKey)!);
-    const estimatedDelta = effectivePrice ? estimateCost(grown, effectivePrice) : 0;
-    const changed = reportedDelta > 0 || estimatedDelta > 0 || Object.values(grown).some((value) => value > 0);
+    const price = this.priceFor(attributed);
+    const estimatedDelta = price ? estimateCost(grown, price) : 0;
+    const changed = reportedDelta > 0 || Object.values(grown).some((value) => value > 0);
+    existing.byModel[attributed] = addTokens(existing.byModel[attributed] ?? emptyTokens(), grown);
     existing.tokens = {
       input: Math.max(existing.tokens.input, tokens.input),
       output: Math.max(existing.tokens.output, tokens.output),
@@ -130,8 +142,8 @@ export class UsageTracker {
       cacheWrite: Math.max(existing.tokens.cacheWrite, tokens.cacheWrite),
     };
     if (reportedUsd !== undefined) existing.reportedUsd = Math.max(existing.reportedUsd, reportedUsd);
-    existing.estimatedUsd += estimatedDelta;
     if (key) existing.modelKey = key;
+    existing.estimatedUsd = this.estimateSession(existing.byModel);
     if (!changed) return null;
     const day = localDay(at);
     const bucket = (this.data.daily[day] ??= emptyTotals());

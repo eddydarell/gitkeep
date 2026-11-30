@@ -265,7 +265,12 @@ export class Locomotion {
       actor.stuck = moved < expected * 0.2 ? actor.stuck + 0.5 : Math.max(0, actor.stuck - 0.5);
       actor.probe = { x: position.x, z: position.z };
       actor.probeAt = now + 0.5;
-      if (actor.stuck >= 1 && actor.goal) {
+      if (actor.stuck >= 1 && actor.goal && Math.hypot(actor.goal.x - position.x, actor.goal.z - position.z) < 0.9) {
+        // Crowded at the destination: close enough counts as arrived.
+        const done = actor.onArrive;
+        this.stop(actor);
+        done?.();
+      } else if (actor.stuck >= 1 && actor.goal) {
         const goal = actor.goal;
         const speed = actor.targetSpeed;
         const callback = actor.onArrive;

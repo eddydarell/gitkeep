@@ -6,7 +6,8 @@ import { VillageNavigation } from "../src/scene/Navigation.js";
 import { loadGlbAsObject, normalizeKit } from "./helpers/kit.js";
 
 const kit = normalizeKit(loadGlbAsObject(new URL("../assets/kit-medieval-village-kit-ca0b43.glb", import.meta.url)));
-const grid = NavGrid.build(extractNavSource(kit));
+const source = extractNavSource(kit);
+const grid = NavGrid.build(source);
 const navigation = new VillageNavigation(kit);
 
 let seed = 12345;
@@ -14,6 +15,16 @@ const random = () => {
   seed = (seed * 1664525 + 1013904223) >>> 0;
   return seed / 0x1_0000_0000;
 };
+
+test("terrain and paths are classified even when the loader renames duplicate nodes", () => {
+  assert.ok(source.ground.length / 9 > 20000, `expected terrain triangles, got ${source.ground.length / 9}`);
+  assert.ok(source.paths.length / 9 > 10000, `expected path triangles, got ${source.paths.length / 9}`);
+  assert.ok(source.obstacles.length / 9 < 60000, "scenery should not swallow the terrain");
+  assert.ok(source.water.length > 0);
+  let renamed = 0;
+  kit.traverse((object) => { if (/_\d+$/.test(object.name)) renamed += 1; });
+  assert.ok(renamed > 100, "the test kit mirrors the loader's duplicate-name suffixes");
+});
 
 test("triangle/rectangle overlap is conservative for thin walls", () => {
   assert.equal(triangleOverlapsRect(0, 0, 4, 0, 4, 0, 1, -0.1, 2, 0.1), true);
