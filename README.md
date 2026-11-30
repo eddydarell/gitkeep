@@ -68,7 +68,7 @@ How the world works:
 - A navigation grid is built from the village model when it loads: ground height, water (the pond), buildings, props, tree trunks and the map edge. Everything that walks is confined to it, so nobody leaves the map, crosses water or sinks into the ground. Routes use A\* with path smoothing and prefer the stone paths.
 - Movement has acceleration, limited turn rates, predictive avoidance and priorities (bear/dragon, guards and hunters, then agents, villagers, then animals). Idle characters step aside rather than being shoved, and anyone stuck re-plans.
 - Cats hunt rats and pigeons; foxes hunt hares. A bear wanders in from the far edge; guards march out from the watchtower, surround it with swords and shields, and it retreats when its health runs out. The dragon arrives, circles and strafes (archers shoot at it), lands, fights, and takes off again. Everyone else flees; pigeons fly. Victims respawn after a short delay.
-- Encounter buttons require an idle live realm (or demo mode). Web Audio provides synthesized ambient sound and cues, muted by default.
+- Encounter buttons require an idle live realm (or demo mode). Sound is muted by default. When enabled, whimsical medieval music plays while the village is at peace and crossfades to epic battle music during a bear or dragon attack (or a failed run), returning to peace a few seconds after it ends. Tracks are CC0 files in `public/audio/music/`; see `public/audio/CREDITS.md`. Short interface cues are still synthesized with Web Audio.
 
 ## Development
 

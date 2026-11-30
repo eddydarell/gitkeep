@@ -295,6 +295,7 @@ function App() {
   }, [agents, selectedId, mode, underAttack]);
   useEffect(() => { sceneRef.current?.setPlaybackSpeed(playbackSpeed); }, [playbackSpeed]);
   useEffect(() => { villageAudio.setVolume(soundVolume); }, [soundVolume]);
+  useEffect(() => { villageAudio.setThreat(underAttack); }, [underAttack]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("gitkeep-theme", theme);

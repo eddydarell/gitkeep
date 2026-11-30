@@ -1,11 +1,16 @@
+import { Music, type MusicMood } from "./audio/Music";
+
 type Cue = "quest" | "spawn" | "permission" | "attack" | "complete";
 
 export class VillageAudio {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
-  private ambient: OscillatorNode[] = [];
+  private music: Music | null = null;
   private enabled = false;
   private volume = 0.35;
+  private musicLevel = 0.7;
+  private mood: MusicMood = "peace";
+  private calmTimer: ReturnType<typeof setTimeout> | undefined;
 
   get isEnabled() {
     return this.enabled;
@@ -19,16 +24,38 @@ export class VillageAudio {
     this.enabled = enabled;
     if (!enabled) {
       this.master?.gain.setTargetAtTime(0, this.context?.currentTime ?? 0, 0.08);
+      this.music?.stop();
       return;
     }
     if (!this.context) this.initialize();
     await this.context?.resume();
+    this.music?.start();
     this.master?.gain.setTargetAtTime(this.volume, this.context?.currentTime ?? 0, 0.12);
   }
 
   setVolume(value: number) {
     this.volume = Math.max(0, Math.min(1, value));
     if (this.enabled) this.master?.gain.setTargetAtTime(this.volume, this.context?.currentTime ?? 0, 0.08);
+  }
+
+  setMusicVolume(value: number) {
+    this.musicLevel = Math.max(0, Math.min(1, value));
+    this.music?.setVolume(this.musicLevel);
+  }
+
+  /** Epic music while the village is under attack; whimsical music once it has been calm for a while. */
+  setThreat(active: boolean) {
+    clearTimeout(this.calmTimer);
+    if (active) {
+      this.applyMood("battle");
+      return;
+    }
+    if (this.mood === "battle") this.calmTimer = setTimeout(() => this.applyMood("peace"), 5000);
+  }
+
+  private applyMood(mood: MusicMood) {
+    this.mood = mood;
+    this.music?.setMood(mood);
   }
 
   play(cue: Cue) {
@@ -61,9 +88,10 @@ export class VillageAudio {
   }
 
   dispose() {
-    this.ambient.forEach((oscillator) => oscillator.stop());
+    clearTimeout(this.calmTimer);
+    this.music?.dispose();
+    this.music = null;
     this.context?.close();
-    this.ambient = [];
     this.context = null;
     this.master = null;
   }
@@ -75,18 +103,8 @@ export class VillageAudio {
     master.connect(context.destination);
     this.context = context;
     this.master = master;
-    // A quiet, opt-in drone makes the scene feel inhabited without relying on bundled audio.
-    [130.81, 164.81, 196].forEach((frequency, index) => {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.value = frequency;
-      gain.gain.value = index === 0 ? 0.012 : 0.006;
-      oscillator.connect(gain);
-      gain.connect(master);
-      oscillator.start();
-      this.ambient.push(oscillator);
-    });
+    this.music = new Music(context, master, this.musicLevel);
+    this.music.setMood(this.mood);
   }
 }
 
