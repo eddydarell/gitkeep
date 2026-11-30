@@ -44,6 +44,10 @@ export const SOUND_ATTRIBUTIONS: SoundAttribution[] = [
   pixabay("Chicken clucking", ["wings_of_freedom-chicken-sound-402826.mp3"], "tran tran", "https://pixabay.com/users/wings_of_freedom-47109921/"),
   pixabay("Dragon roar", ["dragon_roar.mp3"], "DRAGON-STUDIO", "https://pixabay.com/users/dragon-studio-38165424/"),
   pixabay("Dragon flame", ["dragon_flame.mp3"], "DRAGON-STUDIO", "https://pixabay.com/users/dragon-studio-38165424/"),
+  pixabay("Thunderstorm (rain music)", ["thunderstorm.mp3"], "Margarita Master", "https://pixabay.com/users/masterandmargarita-52287985/"),
+  pixabay("Arcane spell cast", ["spell_cast.mp3"], "David Dumais", "https://pixabay.com/users/daviddumaisaudio-41768500/"),
+  pixabay("Frost spell cast", ["spell_cast_2.mp3"], "u_hyed0v3ux9", "https://pixabay.com/users/u_hyed0v3ux9-32054034/"),
+  pixabay("Lightning spell cast", ["lightning_spell_cast.mp3"], "Rescopic Sound", "https://pixabay.com/users/rescopicsound-45188866/"),
   pixabay("Male and female screams", ["male_scream.mp3", "femal_scream.mp3"], "universfield", "https://pixabay.com/users/universfield-28281460/"),
   {
     title: "Cat meow - source and author not recorded",

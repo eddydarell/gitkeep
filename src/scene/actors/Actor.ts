@@ -8,8 +8,9 @@ import type { DragonState } from "../world/Dragon";
 import type { FightState } from "../world/Combat";
 import type { GreetState } from "../world/Greetings";
 
-export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa";
-export type ActorMode = "roaming" | "fleeing" | "hunting" | "incursion" | "exiting" | "flying" | "fighting" | "dying" | "entering" | "leaving";
+export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa"
+  | "boar" | "colossus" | "frog" | "duck" | "cricket";
+export type ActorMode = "roaming" | "fleeing" | "hunting" | "incursion" | "exiting" | "flying" | "fighting" | "dying" | "entering" | "leaving" | "puddle" | "tending";
 
 export interface Actor extends Agent {
   object: THREE.Group;
@@ -55,6 +56,10 @@ export interface Actor extends Agent {
   parentActorId?: string;
   soldier?: boolean;
   archer?: boolean;
+  /** A permanent villager who is not a quest villager: never sent to bed or removed by shelter logic (the priest). */
+  resident?: boolean;
+  /** A transient ambient visitor (the bard): not an agent, so agent sync and shelter logic leave it alone. */
+  ambient?: boolean;
 
   fade: number;
   fadeTarget: number;
@@ -89,6 +94,12 @@ export interface Actor extends Agent {
   nextFollowAt?: number;
   followReplanAt?: number;
   sleepSpot?: Vec2;
+
+  /** Rain-day behaviour: the puddle a frog, duck or cricket stays by, and the dog's puddle visit. */
+  puddleId?: number;
+  visit?: { stage: "approach" | "play" | "leave"; puddle: number; until: number; nextMoveAt: number };
+  /** While set in the future, the actor moves at a reduced speed (frost spell). */
+  slowUntil?: number;
 }
 
 export function actorPriority(actor: Actor): number {
@@ -253,7 +264,7 @@ export class Locomotion {
           if (Math.abs(turn) > 1.1) scale = Math.min(scale, 0.2);
           if (isLast) scale = Math.min(scale, Math.max(0.3, distance / 1.1));
           scale = Math.min(scale, steer.slow);
-          desiredSpeed = actor.targetSpeed * scale;
+          desiredSpeed = actor.targetSpeed * scale * (actor.slowUntil !== undefined && now < actor.slowUntil ? 0.45 : 1);
           actor.yaw = turnToward(actor.yaw, targetYaw, actor.species.turn * delta);
         }
       }

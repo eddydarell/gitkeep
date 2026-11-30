@@ -12,6 +12,8 @@ export class VillageAudio {
   private music: Music | null = null;
   private sfx: Sfx | null = null;
   private night = false;
+  private ducked = false;
+  private raining = false;
   private underAttack = false;
   private enabled = false;
   private readonly masterLevel = 0.35;
@@ -52,14 +54,37 @@ export class VillageAudio {
 
   setMusicVolume(value: number) {
     this.musicLevel = Math.max(0, Math.min(1, value));
-    this.music?.setVolume(this.musicLevel * (this.night ? 0.55 : 1));
+    this.applyMusicVolume();
+  }
+
+  /** Music dips while a feature such as fireworks or a lute is playing. */
+  setDuck(on: boolean) {
+    this.ducked = on;
+    this.applyMusicVolume();
+  }
+
+  private applyMusicVolume() {
+    this.music?.setVolume(this.musicLevel * (this.night ? 0.55 : 1) * (this.ducked ? 0.45 : 1));
   }
 
   /** Music is turned down at night. */
   setNight(night: boolean) {
     this.night = night;
-    this.music?.setVolume(this.musicLevel * (night ? 0.55 : 1));
-    this.sfx?.setCrickets(night && !this.underAttack);
+    this.applyMusicVolume();
+    this.sfx?.setCrickets(this.cricketsWanted());
+  }
+
+  /** The thunderstorm track replaces the usual music while it rains; crickets chirp by the puddles. */
+  setRain(on: boolean) {
+    if (on === this.raining) return;
+    this.raining = on;
+    this.sfx?.setCrickets(this.cricketsWanted());
+    if (this.underAttack || this.mood === "battle") return;
+    this.applyMood(on ? "storm" : "peace");
+  }
+
+  private cricketsWanted() {
+    return (this.night || this.raining) && !this.underAttack;
   }
 
   /** A short effect such as bells, a bark or Santa's laugh; volume reflects distance from the camera. */
@@ -74,12 +99,12 @@ export class VillageAudio {
   setThreat(active: boolean) {
     clearTimeout(this.calmTimer);
     this.underAttack = active;
-    this.sfx?.setCrickets(this.night && !active);
+    this.sfx?.setCrickets(this.cricketsWanted());
     if (active) {
       this.applyMood("battle");
       return;
     }
-    if (this.mood === "battle") this.calmTimer = setTimeout(() => this.applyMood("peace"), 5000);
+    if (this.mood === "battle") this.calmTimer = setTimeout(() => this.applyMood(this.raining ? "storm" : "peace"), 5000);
   }
 
   private applyMood(mood: MusicMood) {
@@ -138,10 +163,11 @@ export class VillageAudio {
     sfxGain.connect(master);
     this.master = master;
     this.sfxGain = sfxGain;
-    this.music = new Music(context, master, this.musicLevel * (this.night ? 0.55 : 1));
+    this.music = new Music(context, master, 0);
     this.sfx = new Sfx(context, sfxGain);
+    this.applyMusicVolume();
     this.music.setMood(this.mood);
-    this.sfx.setCrickets(this.night && !this.underAttack);
+    this.sfx.setCrickets(this.cricketsWanted());
   }
 }
 

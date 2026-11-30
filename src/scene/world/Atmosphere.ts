@@ -6,6 +6,10 @@ const DAY_SKY = new THREE.Color(0xa9c2be);
 const SNOW_SKY = new THREE.Color(0xd3dbe4);
 const SNOW_NIGHT_SKY = new THREE.Color(0x1a2438);
 
+const STORM_DAY_SKY = new THREE.Color(0x5b656f);
+const STORM_NIGHT_SKY = new THREE.Color(0x060a13);
+const FLASH_SKY = new THREE.Color(0xcad8ff);
+
 const smooth = (value: number) => value * value * (3 - 2 * value);
 
 function flakeTexture() {
@@ -88,6 +92,9 @@ export class Atmosphere {
   /** Smoothed brightness actually shown; eases towards the clock so manual switches fade. */
   light = 1;
   snow = 0;
+  /** Storm cloud cover, 0 to 1, and the brightness of a lightning flash; both are set from the weather each frame. */
+  rain = 0;
+  flash = 0;
   private snowTarget = 0;
   private readonly snowUniform = { value: 0 };
   private readonly stars: THREE.Points;
@@ -180,13 +187,22 @@ export class Atmosphere {
     else this.background.copy(DUSK_SKY).lerp(DAY_SKY, (d - 0.5) / 0.5);
     this.scratch.copy(SNOW_NIGHT_SKY).lerp(SNOW_SKY, d);
     this.background.lerp(this.scratch, this.snow * 0.55);
+    const gloom = smooth(this.rain);
+    if (gloom > 0) {
+      this.scratch.copy(STORM_NIGHT_SKY).lerp(STORM_DAY_SKY, d);
+      this.background.lerp(this.scratch, gloom * 0.85);
+    }
+    if (this.flash > 0) this.background.lerp(FLASH_SKY, Math.min(1, this.flash) * 0.55);
     (this.scene.background as THREE.Color).copy(this.background);
-    (this.scene.fog as THREE.Fog).color.copy(this.background);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.copy(this.background);
+    fog.near = 70 - 48 * gloom;
+    fog.far = 150 - 70 * gloom;
 
     // Hemisphere ambient light.
     this.hemisphere.color.setHex(0x5f78b8).lerp(this.scratch.setHex(0xe6f3e6), d);
     this.hemisphere.groundColor.setHex(0x161c30).lerp(this.scratch.setHex(0x687047), d);
-    this.hemisphere.intensity = 0.65 + (2 - 0.65) * d;
+    this.hemisphere.intensity = (0.65 + (2 - 0.65) * d) * (1 - 0.4 * gloom) + this.flash * 2.4;
 
     // The sun by day, the moon by night: one shadow-casting light that changes colour and place.
     const angle = Math.PI * (0.16 + 0.68 * (phase === "day" ? progress : 0.5));
@@ -194,14 +210,14 @@ export class Atmosphere {
     this.sun.position.lerpVectors(this.nightPosition, this.dayPosition, d);
     const sunset = 1 - Math.abs(d - 0.5) * 2;
     this.sun.color.setHex(0x8fa8ff).lerp(this.scratch.setHex(0xffe3ae), d).lerp(this.scratch.setHex(0xff9a5a), Math.max(0, sunset) * 0.5);
-    this.sun.intensity = 0.9 + (3 - 0.9) * d;
+    this.sun.intensity = (0.9 + (3 - 0.9) * d) * (1 - 0.72 * gloom) + this.flash * 2.2;
 
     // Stars follow the camera so they stay on the horizon.
     this.stars.position.copy(camera.position);
-    (this.stars.material as THREE.PointsMaterial).opacity = Math.pow(1 - d, 2) * (1 - this.snow * 0.6) * 0.9;
+    (this.stars.material as THREE.PointsMaterial).opacity = Math.pow(1 - d, 2) * (1 - this.snow * 0.6) * (1 - gloom) * 0.9;
     this.stars.visible = d < 0.97;
 
-    const dark = Math.pow(1 - d, 1.5);
+    const dark = Math.max(Math.pow(1 - d, 1.5), gloom * 0.55);
     this.lanterns.forEach((lantern) => {
       const flicker = 1 + Math.sin(this.time * 7 + lantern.phase) * 0.06 + Math.sin(this.time * 13 + lantern.phase * 2) * 0.04;
       lantern.light.intensity = dark * 15 * flicker;

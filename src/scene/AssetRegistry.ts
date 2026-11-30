@@ -5,6 +5,7 @@ export const VILLAGE_KIT = "/models/kit-medieval-village-kit-ca0b43.glb";
 const models = {
   king: "/models/fairy-tale-king-ca3943.glb",
   mage: "/models/gnome-mage-base.glb",
+  bard: "/models/bard.glb",
   blacksmith: "/models/black-smith-base.glb",
   knight: "/models/broad-knight-base.glb",
   scribe: "/models/hooded-staff-acolyte-base.glb",
@@ -32,7 +33,21 @@ const models = {
   owl: "/models/owl-base.glb",
   snowyOwl: "/models/snowy-owl-9e83d6.glb",
   santa: "/models/santa-base.glb",
+  dryad: "/models/dryad-hunter-base.glb",
+  elfMage: "/models/elf-mage-base.glb",
+  boar: "/models/thorn-boar-base.glb",
+  colossus: "/models/root-colossus-2b995e.glb",
+  frog: "/models/frog-base.glb",
+  giantFrog: "/models/beelzebufo-giant-frog-29beae.glb",
+  duck: "/models/duck-base.glb",
+  cricket: "/models/meadow-grasshopper-base.glb",
 } as const;
+
+/** Flat water blobs that make up the puddles. */
+export const PUDDLE_MODELS = ["/models/water-blob-e2cdf2.glb", "/models/water-blob-f266b8.glb"] as const;
+
+/** A single grave marker; the graveyard places one per failed run. */
+export const GRAVE_MODEL = "/models/crypt-grave-markers-8fd1ef.glb";
 
 export const GIFT_MODEL = "/models/gift.glb";
 
@@ -48,6 +63,12 @@ export const CHRISTMAS_MODELS = {
 export function assetForAgent(agent: Agent): string {
   if (agent.kind === "pet") {
     const creature = `${agent.role} ${agent.name}`.toLowerCase();
+    if (creature.includes("colossus")) return models.colossus;
+    if (/\bboar\b/.test(creature)) return models.boar;
+    if (creature.includes("giant frog")) return models.giantFrog;
+    if (/\bfrog\b/.test(creature)) return models.frog;
+    if (/\bduck\b/.test(creature)) return models.duck;
+    if (/\bcricket\b/.test(creature)) return models.cricket;
     if (creature.includes("santa")) return models.santa;
     if (/\bdog\b/.test(creature)) return models.dog;
     if (creature.includes("snowy owl")) return models.snowyOwl;
@@ -67,6 +88,9 @@ export function assetForAgent(agent: Agent): string {
   }
   if (agent.kind === "villager") {
     const role = `${agent.role} ${agent.name}`.toLowerCase();
+    if (role.includes("bard")) return models.bard;
+    if (role.includes("dryad")) return models.dryad;
+    if (role.includes("elf mage")) return models.elfMage;
     if (role.includes("soldier") || role.includes("knight")) return models.knight;
     if (role.includes("farmer") || role.includes("garden")) return models.farmer;
     if (role.includes("elder") || role.includes("herbal")) return models.elder;

@@ -2,7 +2,8 @@ import type { Agent } from "../types";
 
 export type SpeciesKey =
   | "agent" | "apprentice" | "villager" | "soldier"
-  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature";
+  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature"
+  | "dryad" | "elfmage" | "boar" | "colossus" | "frog" | "giantfrog" | "duck" | "cricket";
 
 export interface Species {
   key: SpeciesKey;
@@ -41,13 +42,31 @@ export const SPECIES: Record<SpeciesKey, Species> = {
   owl: { key: "owl", height: 0.55, radius: 0.15, walk: 0.5, run: 2.5, turn: 8, accel: 8, priority: 10, flyer: true },
   santa: { key: "santa", height: 1.85, radius: 0.36, walk: 1.15, run: 3, turn: 5, accel: 4, priority: 35 },
   reindeer: { key: "reindeer", height: 1.35, radius: 0.4, walk: 1.0, run: 4, turn: 4, accel: 5, priority: 28 },
+  dryad: { key: "dryad", height: 1.76, radius: 0.34, walk: 1.3, run: 3.8, turn: 6, accel: 6, priority: 70 },
+  elfmage: { key: "elfmage", height: 1.7, radius: 0.34, walk: 1.2, run: 3.6, turn: 6, accel: 6, priority: 70 },
+  boar: { key: "boar", height: 1.05, radius: 0.5, walk: 1.2, run: 5.2, turn: 3.2, accel: 6, priority: 100 },
+  colossus: { key: "colossus", height: 3.4, radius: 0.95, walk: 0.9, run: 1.7, turn: 1.3, accel: 2, priority: 100 },
+  frog: { key: "frog", height: 0.17, radius: 0.06, walk: 0.35, run: 1.5, turn: 12, accel: 8, priority: 1 },
+  giantfrog: { key: "giantfrog", height: 0.3, radius: 0.12, walk: 0.4, run: 1.4, turn: 10, accel: 7, priority: 2 },
+  duck: { key: "duck", height: 0.5, radius: 0.12, walk: 0.5, run: 1.4, turn: 8, accel: 5, priority: 3 },
+  cricket: { key: "cricket", height: 0.2, radius: 0.05, walk: 0.35, run: 1.8, turn: 14, accel: 9, priority: 1 },
   creature: { key: "creature", height: 0.7, radius: 0.22, walk: 0.9, run: 3.2, turn: 6, accel: 5, priority: 15 },
 };
 
 export function speciesFor(agent: Pick<Agent, "role" | "name" | "kind"> & { apprentice?: boolean; soldier?: boolean }): Species {
   if (agent.kind === "agent") return agent.apprentice ? SPECIES.apprentice : SPECIES.agent;
   const identity = `${agent.role} ${agent.name}`.toLowerCase();
-  if (agent.kind === "villager") return agent.soldier || identity.includes("soldier") ? SPECIES.soldier : SPECIES.villager;
+  if (agent.kind === "villager") {
+    if (identity.includes("dryad")) return SPECIES.dryad;
+    if (identity.includes("elf mage")) return SPECIES.elfmage;
+    return agent.soldier || identity.includes("soldier") ? SPECIES.soldier : SPECIES.villager;
+  }
+  if (identity.includes("colossus")) return SPECIES.colossus;
+  if (/\bboar\b/.test(identity)) return SPECIES.boar;
+  if (identity.includes("giant frog")) return SPECIES.giantfrog;
+  if (/\bfrog\b/.test(identity)) return SPECIES.frog;
+  if (/\bduck\b/.test(identity)) return SPECIES.duck;
+  if (/\bcricket\b/.test(identity)) return SPECIES.cricket;
   if (identity.includes("santa")) return SPECIES.santa;
   if (/\bdog\b/.test(identity)) return SPECIES.dog;
   if (/\bowl\b/.test(identity)) return SPECIES.owl;

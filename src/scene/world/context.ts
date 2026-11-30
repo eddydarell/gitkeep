@@ -6,7 +6,15 @@ import type { Particles, Slashes } from "../fx/Particles";
 import type { NavGrid, Vec2 } from "../nav/NavGrid";
 
 export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "meow" | "chirp" | "cluck"
-  | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow";
+  | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow"
+  | "spellArcane" | "spellFrost" | "spellLightning" | "boar" | "colossus" | "thunder"
+  | "bell" | "firework" | "ribbit" | "quack" | "lute";
+
+export interface Puddle {
+  x: number;
+  z: number;
+  radius: number;
+}
 
 export interface SpawnOptions {
   wildlife?: WildlifeKind;
@@ -55,9 +63,29 @@ export interface WorldContext {
   /** Starts Santa's sleigh fly-by; false if one is already under way. */
   launchSleigh(): boolean;
   readonly sleighActive: boolean;
+  /** Where the rain has pooled; empty when it is dry. */
+  readonly puddles: ReadonlyArray<Puddle>;
+  readonly raining: boolean;
+  /** 0 to 1: how wet the ground still is (puddles linger after the rain). */
+  readonly wetness: number;
+  readonly phase: "day" | "night";
+  /** True while a bear, dragon, boar or colossus is attacking. */
+  readonly underAttack: boolean;
+  /** Registers a per-frame module (called with simulation delta seconds and time); returns an unsubscribe. */
+  addUpdater(updater: { update(delta: number, now: number): void; dispose?(): void }): void;
+  /** Called when an agent's run finishes; `at` is the agent's position. */
+  onOutcome(listener: (outcome: "success" | "failure", at: Vec2, agent: Agent) => void): void;
+  /** Called for a click on the village; return true to consume it. `actor` is whoever was clicked, `ground` where the click landed on the ground. */
+  onClick(handler: (click: { actor: Actor | null; ground: Vec2 | null }) => boolean): void;
+  /** Lowers the background music while something (a bard) is playing; call again with false to restore it. */
+  duckMusic(on: boolean): void;
+  /** Starts a camera-facing speech bubble above an actor. */
+  say(actor: Actor, text: string, ms?: number): void;
 }
+
+export type ThreatKind = "bear" | "dragon" | "boar" | "colossus";
 
 export interface Threat {
   actor: Actor;
-  kind: "bear" | "dragon";
+  kind: ThreatKind;
 }

@@ -26,12 +26,18 @@ export class NightWatch {
   private serial = 0;
   private route: Vec2[] = [];
   private active = false;
+  private grove = false;
   private readonly flame = new THREE.Vector3();
 
   constructor(private readonly ctx: WorldContext) {}
 
   get count() {
     return this.guards.filter((guard) => !guard.disposed).length;
+  }
+
+  /** While it rains the watch is made up of dryad hunters and an elf mage instead of soldiers. */
+  setGrove(on: boolean) {
+    this.grove = on;
   }
 
   begin() {
@@ -42,7 +48,7 @@ export class NightWatch {
     const tower = ctx.landmark("watchtower") ?? ctx.center;
     for (let index = 0; index < GUARDS; index += 1) {
       const id = `night-guard-${++this.serial}`;
-      const agent: Agent = { id, sessionId: id, name: `Night guard ${this.serial}`, role: "Village soldier", state: "idle", kind: "villager", color: "#8192a4" };
+      const agent: Agent = { id, sessionId: id, name: `Night guard ${this.serial}`, role: this.grove ? (index === GUARDS - 1 ? "Elf mage" : "Dryad hunter") : "Village soldier", state: "idle", kind: "villager", color: "#8192a4" };
       const free = ctx.nav.bestCellNear(tower.x, tower.z, 0.5, 6, (cell) =>
         Math.hypot(cell.x - tower.x, cell.z - tower.z) + (ctx.loco.occupied(cell, 0.4) ? 99 : 0)) ?? tower;
       const guard = ctx.spawn(agent, { soldier: true, position: free, fadeIn: true });

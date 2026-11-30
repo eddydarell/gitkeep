@@ -3,11 +3,11 @@ import {
   Activity as ActivityIcon, AlertTriangle, Archive, ArrowUpRight, BookOpen, Brain, Check, ChevronDown, Cog,
   Coins, Eye, EyeOff, GitBranch, GitFork, Globe, Hammer, History, ListChecks, ListFilter, LocateFixed, Map, MessageSquare, Moon,
   MousePointer2, Moon as MoonIcon, MoonStar, PenLine, Plus, Radio, RefreshCw, Search, Settings2, Shield, ShieldAlert, Sparkles,
-  Snowflake, Sun, SunMedium, Swords, Terminal, Users, Volume2, VolumeX, X,
+  CloudRain, Snowflake, Sun, SunMedium, Swords, Terminal, Users, Volume2, VolumeX, X,
   Music2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { mountVillageScene, type Phase, type SceneHandle, type WildlifeTrigger } from "./scene/VillageScene";
+import { mountVillageScene, type Phase, type SceneHandle, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
 import { QuestBoard } from "./components/QuestBoard";
 import { HudPanel } from "./components/HudPanel";
 import { AttributionsModal } from "./components/AttributionsModal";
@@ -78,9 +78,21 @@ const readVolume = (key: string, fallback: number) => {
   return raw !== null && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
 };
 const CHRISTMAS_KEY = "gitkeep-christmas";
-const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boolean; festive?: boolean }> = [
+const WEATHER_KEY = "gitkeep-weather";
+const WEATHER_ORDER: WeatherMode[] = ["clear", "rain", "auto"];
+const WEATHER_LABEL: Record<WeatherMode, string> = { clear: "Clear", rain: "Rain", auto: "Showers" };
+const THREAT_BANNER: Record<"bear" | "dragon" | "boar" | "colossus", string> = {
+  bear: "A bear is in the village",
+  dragon: "A dragon attacks the village",
+  boar: "A thorn boar charges through the rain",
+  colossus: "A root colossus rises in the storm",
+};
+const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boolean; festive?: boolean; rainy?: boolean; anyWeather?: boolean }> = [
+  { trigger: "attacker", label: "Attacker", hostile: true, anyWeather: true },
   { trigger: "bear", label: "Bear", hostile: true },
   { trigger: "dragon", label: "Dragon", hostile: true },
+  { trigger: "boar", label: "Thorn boar", hostile: true, rainy: true },
+  { trigger: "colossus", label: "Root colossus", hostile: true, rainy: true },
   { trigger: "rabbits", label: "Hares" },
   { trigger: "rats", label: "Rats" },
   { trigger: "santa", label: "Santa", festive: true },
@@ -150,7 +162,7 @@ function App() {
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [showQuestBoard, setShowQuestBoard] = useState(false);
   const [openingCli, setOpeningCli] = useState(false);
-  const [worldThreat, setWorldThreat] = useState<"bear" | "dragon" | null>(null);
+  const [worldThreat, setWorldThreat] = useState<"bear" | "dragon" | "boar" | "colossus" | null>(null);
   const [showEncounters, setShowEncounters] = useState(false);
   const [panels, setPanels] = useState<PanelState>(loadPanels);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
@@ -158,6 +170,11 @@ function App() {
   );
   const [phase, setPhase] = useState<Phase>("day");
   const [christmas, setChristmas] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(CHRISTMAS_KEY) === "on");
+  const [weather, setWeather] = useState<WeatherMode>(() => {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem(WEATHER_KEY) : null;
+    return saved === "rain" || saved === "auto" ? saved : "clear";
+  });
+  const [raining, setRaining] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [musicVolume, setMusicVolume] = useState(() => readVolume("gitkeep-music-volume", 0.7));
   const [sfxVolume, setSfxVolume] = useState(() => readVolume("gitkeep-sfx-volume", 0.8));
@@ -327,7 +344,12 @@ function App() {
         if (active) villageAudio.play("attack");
       },
       onPhaseChange: (next) => setPhase(next),
+      onRainChange: (on) => {
+        setRaining(on);
+        villageAudio.setRain(on);
+      },
       onSound: (cue, volume) => villageAudio.playSfx(cue, volume),
+      onMusicDuck: (on) => villageAudio.setDuck(on),
       getChatter: (who, topic) => {
         const input = chatterRef.current;
         if (!input) return null;
@@ -369,6 +391,10 @@ function App() {
     window.localStorage.setItem(CHRISTMAS_KEY, christmas ? "on" : "off");
   }, [christmas, sceneReady]);
   useEffect(() => {
+    sceneRef.current?.setWeather(weather);
+    window.localStorage.setItem(WEATHER_KEY, weather);
+  }, [weather, sceneReady]);
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("gitkeep-theme", theme);
   }, [theme]);
@@ -402,7 +428,19 @@ function App() {
     const next = sceneRef.current?.togglePhase();
     if (next) setPhase(next);
   }, []);
-  const toggleChristmas = useCallback(() => setChristmas((current) => !current), []);
+  const toggleChristmas = useCallback(() => {
+    setChristmas((current) => {
+      if (!current) setWeather("clear");
+      return !current;
+    });
+  }, []);
+  const cycleWeather = useCallback(() => {
+    setWeather((current) => {
+      const next = WEATHER_ORDER[(WEATHER_ORDER.indexOf(current) + 1) % WEATHER_ORDER.length];
+      if (next !== "clear") setChristmas(false);
+      return next;
+    });
+  }, []);
   const centerView = useCallback(() => {
     setSelectedId(null);
     setMode("overview");
@@ -422,6 +460,7 @@ function App() {
       else if (event.key === "c" || event.key === "C") centerView();
       else if (event.key === "n" || event.key === "N") toggleDayNight();
       else if (event.key === "x" || event.key === "X") toggleChristmas();
+      else if (event.key === "r" || event.key === "R") cycleWeather();
       else if ((event.key === "f" || event.key === "F") && selectedId) setMode("follow");
       else if (/^[1-9]$/.test(event.key)) {
         const target = party[Number(event.key) - 1];
@@ -466,6 +505,8 @@ function App() {
 
   const encounterBlock = (item: (typeof ENCOUNTERS)[number]): string | null => {
     if (item.festive) return christmas ? null : "Turn on Christmas first";
+    if (item.rainy && !raining) return "Make it rain first";
+    if (!item.rainy && !item.anyWeather && raining && item.hostile) return "The dragon and bear stay away while it rains";
     if (item.hostile && phase === "night") return "The village is quiet at night. Switch to day first";
     return canTriggerEncounters ? null : "Wait until this realm has no active OpenCode sessions";
   };
@@ -536,7 +577,7 @@ function App() {
   const children = (agent: Agent) => party.filter((other) => other.parentSessionId === agent.sessionId);
   const roots = party.filter((agent) => !agent.parentSessionId || !party.some((other) => other.sessionId === agent.parentSessionId));
   const hidden = panels.hidden;
-  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
+  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : raining ? "Thunderstorm" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
   const selectedKids = selectedAgent ? children(selectedAgent) : [];
   const selectedRollup = selectedAgent ? rollup([selectedAgent, ...selectedKids]) : null;
   const selectedChronicle = selectedAgent ? chronicle.filter((entry) => entry.sessionId === selectedAgent.sessionId).slice(0, 6) : [];
@@ -569,7 +610,7 @@ function App() {
       <canvas ref={canvasRef} className="village-canvas" aria-label="Interactive 3D village" />
       <div ref={labelsRef} className="scene-labels" aria-hidden="true" />
       <div className="scene-vignette" />
-      {worldThreat && <div className="threat-banner"><Swords size={14} />{worldThreat === "dragon" ? "A dragon attacks the village" : "A bear is in the village"}<span>Guards are responding</span></div>}
+      {worldThreat && <div className="threat-banner"><Swords size={14} />{THREAT_BANNER[worldThreat]}<span>{raining ? "Dryads and mages are responding" : "Guards are responding"}</span></div>}
 
       <header className="hud-top">
         <div className="hud-pill brand-pill">
@@ -604,6 +645,7 @@ function App() {
           {clock && <span className={`clock-pill ${clock.phase}`} title="In-game time" aria-label={`In-game time ${clock.label}`}>{clock.phase === "night" ? <MoonStar size={13} /> : <SunMedium size={13} />}<span className="clock-time">{clock.label}</span></span>}
           <button className={`subtle-button toggle-button ${phase === "night" ? "on" : ""}`} onClick={toggleDayNight} aria-pressed={phase === "night"} title={phase === "night" ? "Night: switch to day (N)" : "Day: switch to night (N)"}>{phase === "night" ? <MoonStar size={14} /> : <SunMedium size={14} />}<span>{phase === "night" ? "Night" : "Day"}</span></button>
           <button className={`subtle-button toggle-button ${christmas ? "on" : ""}`} onClick={toggleChristmas} aria-pressed={christmas} title={christmas ? "Christmas on: click to melt the snow (X)" : "Make the village snowy for Christmas (X)"}><Snowflake size={14} /><span>Christmas</span></button>
+          <button className={`subtle-button toggle-button ${weather !== "clear" ? "on" : ""}`} onClick={cycleWeather} aria-pressed={weather !== "clear"} title={`Weather: ${WEATHER_LABEL[weather]}${raining ? " (raining)" : ""}. Click to change (R)`}><CloudRain size={14} /><span>{WEATHER_LABEL[weather]}</span></button>
           <span className="top-divider" />
           <button className="icon-button" aria-label="Center view" title="Center view (C)" onClick={centerView}><LocateFixed size={16} /></button>
           <button className={`icon-button ${soundEnabled ? "sound-on" : ""}`} aria-label={soundEnabled ? "Mute village audio" : "Enable village audio"} title={soundEnabled ? "Mute" : "Enable sound"} onClick={() => void toggleAudio()}>{soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
@@ -697,6 +739,7 @@ function App() {
       </div>
 
       <div className="hud-bottom">
+        <div className="scene-hint">DRAG TO ORBIT · SCROLL TO ZOOM · <kbd>C</kbd> CENTER · <kbd>H</kbd> HIDE UI · <kbd>R</kbd> WEATHER · <kbd>1</kbd>–<kbd>9</kbd> FOLLOW AGENT</div>
         <HudPanel title="Village" eyebrow={isDemoVillage ? "SIMULATED" : "SYNCED"} side="bottom" icon={<ActivityIcon size={15} />} badge={villageState} collapsed={!panels.dock} onToggle={() => togglePanel("dock")} className="dock-panel">
           <div className="dock">
             <div className="stat-cluster">
@@ -736,7 +779,6 @@ function App() {
           </div>
         </HudPanel>
       </div>
-      <div className="scene-hint">DRAG TO ORBIT · SCROLL TO ZOOM · <kbd>C</kbd> CENTER · <kbd>H</kbd> HIDE UI · <kbd>1</kbd>–<kbd>9</kbd> FOLLOW AGENT</div>
 
       {showSetup && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSetup(false); }}>
         <section className="setup-modal">

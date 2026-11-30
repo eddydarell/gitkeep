@@ -1,5 +1,6 @@
 Optional recordings: jingle.mp3, hohoho.mp3, bark.mp3, growl.mp3 (see README). Missing files fall back to synthesized sounds.
 
+
 Attribution: 
 
 - Barking dog sounds: Sound Effect by <a href="https://pixabay.com/users/dragon-studio-38165424/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=450454">DRAGON-STUDIO</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=450454">Pixabay</a>
@@ -55,4 +56,12 @@ Attribution:
 - Christmas music background: Sound Effect by <a href="https://pixabay.com/users/gr0za-54059129/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=638446">Andrii Hroza</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=638446">Pixabay</a>
 
 
+- Thunderstorm: Sound Effect by <a href="https://pixabay.com/users/masterandmargarita-52287985/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=420333">Margarita Master</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=420333">Pixabay</a>
   
+  -Spell cast: Sound Effect by <a href="https://pixabay.com/users/daviddumaisaudio-41768500/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=190272">David Dumais</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=190272">Pixabay</a>
+
+- Spell cast 2: Sound Effect by <a href="https://pixabay.com/users/u_hyed0v3ux9-32054034/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=148459">u_hyed0v3ux9</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=148459">Pixabay</a>
+
+- Lightning spell cast: Sound Effect by <a href="https://pixabay.com/users/rescopicsound-45188866/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=228348">Rescopic Sound</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=228348">Pixabay</a>
+
+

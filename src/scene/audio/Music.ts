@@ -1,15 +1,16 @@
-export type MusicMood = "peace" | "battle";
+export type MusicMood = "peace" | "battle" | "storm";
 
 const BASE = `${import.meta.env?.BASE_URL ?? "/"}audio/music/`;
 
 export const MUSIC_TRACKS: Record<MusicMood, string[]> = {
   peace: ["The_Bards_Tale.mp3", "The_Old_Tower_Inn.mp3", "Minstrel_Dance.mp3", "Rejoicing.mp3"],
   battle: ["battleThemeA.mp3", "epc.mp3"],
+  storm: ["thunderstorm.mp3"],
 };
 
 /** Seconds taken to fade a mood in, and the previous one out. */
-const FADE_IN: Record<MusicMood, number> = { peace: 4, battle: 1.2 };
-const FADE_OUT: Record<MusicMood, number> = { peace: 1.2, battle: 4 };
+const FADE_IN: Record<MusicMood, number> = { peace: 4, battle: 1.2, storm: 3 };
+const FADE_OUT: Record<MusicMood, number> = { peace: 1.2, battle: 4, storm: 3 };
 
 interface Voice {
   element: HTMLAudioElement;
@@ -84,6 +85,7 @@ export class Music {
     this.lastTrack[mood] = track;
     const element = new Audio(`${BASE}${track}`);
     element.preload = "auto";
+    element.loop = MUSIC_TRACKS[mood].length === 1;
     const source = this.context.createMediaElementSource(element);
     const gain = this.context.createGain();
     gain.gain.setValueAtTime(0.0001, now);

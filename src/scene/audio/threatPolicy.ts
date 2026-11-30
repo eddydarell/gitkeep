@@ -10,6 +10,7 @@ const HEARD_DURING_ATTACK: ReadonlySet<SoundCue> = new Set<SoundCue>([
   "roar", "flame",
   "deploy", "attack", "swing", "hurt", "scream", "arrow",
   "screamMale", "screamFemale",
+  "spellArcane", "spellFrost", "spellLightning", "boar", "colossus", "thunder", "bell",
 ]);
 
 export function shouldPlayDuringAttack(cue: SoundCue): boolean {

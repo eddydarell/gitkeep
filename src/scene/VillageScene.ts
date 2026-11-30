@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { Bard } from "./world/Bard";
+import { Graveyard } from "./world/Graveyard";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
@@ -16,21 +18,29 @@ import { ACTIVITY_LABEL, disposeObject } from "./agents/poses";
 import { Labels, type LabelSpec } from "./fx/Labels";
 import { Particles, Slashes } from "./fx/Particles";
 import { Atmosphere } from "./world/Atmosphere";
+import { Campfire } from "./world/Campfire";
+import { Fireworks } from "./world/Fireworks";
+import { Rainbow } from "./world/Rainbow";
+import { ChapelBell } from "./world/ChapelBell";
 import { Chimney } from "./world/Chimney";
 import { ChristmasDecor } from "./world/Christmas";
 import { Combat } from "./world/Combat";
-import type { SoundCue, SpawnOptions, WorldContext } from "./world/context";
+import type { SoundCue, SpawnOptions, ThreatKind, WorldContext } from "./world/context";
 import { DayNight, clockLabel, type Phase } from "./world/DayNight";
 import { DragonController } from "./world/Dragon";
 import { Ecology, type WildlifeTrigger } from "./world/Ecology";
 import { GiftShower } from "./world/GiftShower";
 import { applyGreetingPose, beginGreeting, canGreet, updateGreeting } from "./world/Greetings";
 import { habitatFor, interestFor } from "./world/habitat";
+import { Priest } from "./world/Priest";
+import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
+import { Weather, type WeatherMode } from "./world/Weather";
 
 export type { WildlifeTrigger } from "./world/Ecology";
 export type { Phase } from "./world/DayNight";
 export type { SoundCue } from "./world/context";
+export type { WeatherMode } from "./world/Weather";
 
 const palette = { grass: 0x637b4c, wood: 0x684832 };
 /** Camera position relative to the village centre when the view is (re)centred; matches the opening shot. */
@@ -92,6 +102,8 @@ export interface SceneHandle {
   /** Read-only snapshot of the in-game clock. */
   clock: () => { time: number; label: string; phase: Phase; daylight: number };
   setChristmas: (on: boolean) => void;
+  /** Clear skies, constant rain, or random showers. */
+  setWeather: (mode: WeatherMode) => void;
   /** Glides the camera back to the village centre and its default angle. */
   centerView: () => void;
   /** Positions and invariants for tests and diagnostics. */
@@ -109,6 +121,7 @@ export interface SceneDebug {
   phase: Phase;
   daylight: number;
   snowy: boolean;
+  raining: boolean;
   guards: number;
   actors: Array<{ id: string; kind: string; mode: string; x: number; y: number; z: number; ground: number; walkable: boolean; airborne: boolean; moving: boolean; speed: number; wildlife?: string; activity?: string; fade: number; loaded: boolean; hp?: number; phase?: string; archer?: boolean; soldier?: boolean; altitude?: number; sleeping?: boolean; alerted?: boolean }>;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -119,7 +132,11 @@ export interface SceneDebug {
 
 export interface SceneCallbacks {
   onSelect: (id: string) => void;
-  onThreatChange: (active: boolean, kind: "bear" | "dragon" | null) => void;
+  onThreatChange: (active: boolean, kind: ThreatKind | null) => void;
+  /** The rain started or stopped. */
+  onRainChange?: (raining: boolean) => void;
+  /** Something is playing music in the village (a bard): turn the background music down. */
+  onMusicDuck?: (on: boolean) => void;
   onPhaseChange?: (phase: Phase) => void;
   /** Short sound effects; volume is 0-1 and already reflects distance from the camera. */
   onSound?: (cue: SoundCue, volume: number) => void;
@@ -243,6 +260,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let lastSantaCelebration = -Infinity;
   let centerTween: { startedAt: number; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; fromPosition: THREE.Vector3; toPosition: THREE.Vector3 } | null = null;
   let christmasOn = false;
+  const updaters: Array<{ update(delta: number, now: number): void; dispose?(): void }> = [];
+  const outcomeListeners: Array<(outcome: "success" | "failure", at: Vec2, agent: Agent) => void> = [];
+  const clickHandlers: Array<(click: { actor: Actor | null; ground: Vec2 | null }) => boolean> = [];
+  let weather: Weather | null = null;
+  let weatherMode: WeatherMode = "clear";
 
   const now = () => simTime;
 
@@ -280,9 +302,19 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       } else if (cue === "owl") {
         if (!at || volume < 0.2) return;
         volume *= 0.6;
+      } else if (cue === "ribbit" || cue === "quack") {
+        if (!at || volume < 0.3) return;
+        volume *= 0.45;
+      } else if (cue === "lute") {
+        if (!at || volume < 0.15) return;
+        volume *= 0.8;
+      } else if (cue === "bell") {
+        volume = 0.7;
+      } else if (cue === "firework") {
+        volume *= 0.8;
       } else if (cue === "howl") {
         volume = 0.4;
-      } else if (cue === "swing" || cue === "attack" || cue === "hurt" || cue === "arrow") {
+      } else if (cue === "swing" || cue === "attack" || cue === "hurt" || cue === "arrow" || cue === "spellArcane" || cue === "spellFrost" || cue === "spellLightning") {
         volume *= 0.8;
       } else if (cue === "screamMale" || cue === "screamFemale") {
         if (!at || volume < 0.2) return;
@@ -296,6 +328,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       return true;
     },
     get sleighActive() { return sleigh?.active ?? false; },
+    get puddles() { return weather?.puddles ?? []; },
+    get raining() { return weather?.isRaining ?? false; },
+    get wetness() { return weather?.wetness ?? 0; },
+    get phase() { return dayNight.phase; },
+    get underAttack() { return Boolean(ecology?.threat); },
+    addUpdater: (updater) => { updaters.push(updater); },
+    onOutcome: (listener) => { outcomeListeners.push(listener); },
+    onClick: (handler) => { clickHandlers.push(handler); },
+    say: (actor, text, ms) => { labels.say(actor.id, text, ms); },
+    duckMusic: (on) => { callbacks.onMusicDuck?.(on); },
   };
 
   function landmark(name: string): Vec2 | null {
@@ -406,7 +448,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       atStation: false,
       agentBehavior: "",
     };
-    if (!options.wildlife || options.wildlife === "santa") object.userData.entityId = agent.id;
+    object.userData.entityId = agent.id;
     const position = pickSpawn(actor, options);
     object.position.set(position.x, 0, position.z);
     actor.probe = { x: position.x, z: position.z };
@@ -419,7 +461,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
     entityLayer.add(object);
     actors.set(actor.id, actor);
-    if (options.fadeIn && !options.airborne) {
+    if (options.fadeIn && !options.airborne && species.height > 0.6) {
       sparks.burst(new THREE.Vector3(position.x, actor.y + 0.2, position.z), 14, {
         velocity: new THREE.Vector3(0, 1.8, 0), spread: 1.8, life: 0.8, size: 0.14, color: 0xfff1c4, gravity: -0.5,
       });
@@ -434,7 +476,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
           tilt.position.y = prepared.centerY;
           model.position.y -= prepared.centerY;
         }
-        if (isAgent || options.soldier || options.fadeIn || species.key === "bear" || species.key === "dragon") ownMaterials(model);
+        if (isAgent || options.soldier || options.fadeIn || species.key === "bear" || species.key === "dragon" || species.key === "boar" || species.key === "colossus") ownMaterials(model);
         tilt.remove(fallback);
         disposeObject(fallback);
         tilt.add(model);
@@ -750,7 +792,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
 
   function sendVillagersToBed() {
     [...actors.values()].forEach((actor) => {
-      if (actor.kind !== "villager" || actor.soldier || actor.worldActor || actor.disposed || actor.mode === "dying" || actor.mode === "leaving") return;
+      if (actor.kind !== "villager" || actor.soldier || actor.resident || actor.ambient || actor.worldActor || actor.disposed || actor.mode === "dying" || actor.mode === "leaving") return;
       goToBed(actor);
     });
   }
@@ -770,19 +812,33 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     });
   }
 
+  /** Villagers stay indoors at night and whenever it rains. */
+  const sheltered = () => dayNight.phase === "night" || (weather?.isRaining ?? false);
+
+  function applyShelter() {
+    if (sheltered()) sendVillagersToBed();
+    else wakeVillagers();
+  }
+
   function applyPhase(phase: Phase) {
     if (!ready) return;
     ecology.setPhase(phase);
-    if (phase === "night") sendVillagersToBed();
-    else wakeVillagers();
+    applyShelter();
     callbacks.onPhaseChange?.(phase);
+  }
+
+  function applyRain(raining: boolean) {
+    if (!ready) return;
+    ecology.setRain(raining);
+    applyShelter();
+    callbacks.onRainChange?.(raining);
   }
 
   function syncAgents(agents: Agent[]) {
     const visible = agents.filter(visibleInVillage);
     const ids = new Set(visible.map((agent) => agent.id));
     actors.forEach((actor) => {
-      if (actor.worldActor || actor.soldier || ids.has(actor.id)) return;
+      if (actor.worldActor || actor.soldier || actor.resident || actor.ambient || ids.has(actor.id)) return;
       beginDeparture(actor);
     });
     const parentFor = (agent: Agent) => agent.parentSessionId
@@ -809,14 +865,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
             if (agent.lastOutcome === "failure") {
               smoke.burst(at, 8, { velocity: new THREE.Vector3(0, 1, 0), spread: 1.2, life: 1, size: 0.5, grow: 1.5, color: 0x3d3a38 });
               labels.popup(existing.id, "failed", "bad");
+              outcomeListeners.forEach((listener) => listener("failure", { x: existing.object.position.x, z: existing.object.position.z }, agent));
             } else {
+              outcomeListeners.forEach((listener) => listener("success", { x: existing.object.position.x, z: existing.object.position.z }, agent));
               sparks.burst(at, 12, { velocity: new THREE.Vector3(0, 1.8, 0), spread: 2, life: 0.7, size: 0.12, color: 0xa6f0a0, gravity: 2 });
             }
           }
         }
         return;
       }
-      if (agent.kind === "villager" && dayNight.phase === "night") {
+      if (agent.kind === "villager" && sheltered()) {
         sleepers.set(agent.id, agent);
         return;
       }
@@ -854,7 +912,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         chipTone: TONE[activity],
         selected,
       };
-    } else if (actor.wildlife === "bear" || actor.wildlife === "dragon") {
+    } else if (actor.wildlife === "bear" || actor.wildlife === "dragon" || actor.wildlife === "boar" || actor.wildlife === "colossus") {
       spec = {
         kind: "threat", title: actor.name, subtitle: actor.role, chip: actor.hp !== undefined && actor.hp < (actor.maxHp ?? 1) * 0.7 ? "Wounded" : "Rampaging",
         chipTone: "danger", health: actor.hp !== undefined && actor.maxHp ? actor.hp / actor.maxHp : undefined,
@@ -863,6 +921,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       spec = { kind: "villager", title: actor.name, subtitle: "Ho ho ho!" };
     } else if (actor.wildlife === "dog") {
       spec = { kind: "villager", title: actor.name, subtitle: actor.sleeping ? "Sleeping" : actor.alerted ? "On guard" : actor.role };
+    } else if (actor.resident && actor.kind === "villager") {
+      spec = { kind: "villager", title: actor.name, subtitle: actor.role };
     } else if (actor.kind === "villager" && !actor.soldier) {
       spec = { kind: "villager", title: actor.name, subtitle: actor.role, selected };
     }
@@ -923,13 +983,28 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     loco.step(actor, delta, simTime);
     if (actor.disposed) return;
     if (actor.rig) actor.rig.locomote(actor.speed);
-    if (actor.species.key === "hare") {
-      actor.tilt.position.y = actor.speed > 0.8 ? Math.abs(Math.sin(simTime * 11 + actor.phase)) * 0.11 * Math.min(1, actor.speed / 2.5) : 0;
+    const hop = HOPS[actor.species.key];
+    if (hop) {
+      actor.tilt.position.y = actor.speed > hop.from ? Math.abs(Math.sin(simTime * hop.rate + actor.phase)) * hop.height * Math.min(1, actor.speed / hop.full) : 0;
+    }
+    if (actor.species.key === "duck") {
+      actor.tilt.rotation.z = actor.speed > 0.1 ? Math.sin(simTime * 9 + actor.phase) * 0.14 : 0;
     }
 
     if (actor.wildlife === "dog" && !actor.sleeping) {
       const since = simTime - (actor.barkedAt ?? -9);
       actor.tilt.position.y = since < 0.28 ? Math.sin((since / 0.28) * Math.PI) * 0.14 : 0;
+    }
+
+    if (actor.visit && actor.visit.stage !== "leave") {
+      const playing = actor.visit.stage === "play";
+      actor.tilt.position.y = playing ? Math.abs(Math.sin(simTime * 8 + actor.phase)) * 0.24 : 0;
+      if (playing && Math.random() < delta * 16) {
+        sparks.emit({
+          position: new THREE.Vector3(actor.object.position.x + (Math.random() - 0.5) * 0.5, actor.object.position.y + 0.08, actor.object.position.z + (Math.random() - 0.5) * 0.5),
+          velocity: new THREE.Vector3(0, 2.4, 0), spread: 1.5, life: 0.5, size: 0.09, color: 0xcfe6f7, gravity: 8,
+        });
+      }
     }
 
     let activity: AgentActivity = "idle";
@@ -955,7 +1030,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     loco.time = simTime;
     const changed = dayNight.advance(delta);
     if (changed) applyPhase(changed);
+    const rainChanged = weather?.update(delta, simTime, controls.target);
+    if (rainChanged !== null && rainChanged !== undefined) applyRain(rainChanged);
     decor?.update(delta);
+    updaters.forEach((updater) => updater.update(delta, simTime));
     sleigh?.update(delta);
     chimney?.update(delta, dayNight.daylight);
     gifts?.update(delta);
@@ -1039,14 +1117,21 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     void gifts?.drop({ x: actor.object.position.x, z: actor.object.position.z }, 26);
   }
 
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const groundHit = new THREE.Vector3();
+
   function handleClick(event: PointerEvent) {
     const id = entityAt(event);
+    const ground = raycaster.ray.intersectPlane(groundPlane, groundHit) ? { x: groundHit.x, z: groundHit.z } : null;
+    const clicked = id && id !== "quest-board" ? actors.get(id) ?? null : null;
+    if (clickHandlers.some((handler) => handler({ actor: clicked, ground }))) return;
     if (!id) return;
     if (id === "quest-board") {
       callbacks.onSelect(id);
       return;
     }
     const actor = actors.get(id);
+    if (actor?.wildlife && actor.wildlife !== "santa") return;
     if (actor?.wildlife === "santa") {
       celebrateSanta(actor);
       return;
@@ -1136,6 +1221,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     dragonController = new DragonController(ctx, (victim, dragon) => combat.scorch(victim, dragon));
     combat = new Combat(ctx);
     ecology = new Ecology(ctx, combat, dragonController, (active, kind) => callbacks.onThreatChange(active, kind));
+    weather = new Weather({
+      scene, nav, sparks, center, random, load: loadModel,
+      onThunder: (distance) => callbacks.onSound?.("thunder", THREE.MathUtils.clamp(1 - distance / 90, 0.35, 0.9)),
+    });
+    weather.setMode(weatherMode, simTime);
     sleigh = new SleighFlight({
       scene, load: loadModel, random, center: () => center, bounds: () => bounds,
       worldHeight: (x, z) => nav.groundAt(x, z, 0), sparks, sound: (cue) => callbacks.onSound?.(cue, 1),
@@ -1147,6 +1237,15 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
     gifts = new GiftShower({ scene, load: loadModel, groundAt: (x, z) => nav.groundAt(x, z, 0), random, sparks });
     gifts.preload();
+    ctx.addUpdater(new ChapelBell(ctx, (at) => ecology.scatterBirds(at)));
+    // EXTRAS: modules register themselves here with ctx.addUpdater / ctx.onClick / ctx.onOutcome.
+    ctx.addUpdater(new Interactions(ctx));
+    ctx.addUpdater(new Bard(ctx));
+    ctx.addUpdater(new Graveyard(ctx, loadModel));
+    ctx.addUpdater(new Rainbow(ctx));
+    ctx.addUpdater(new Fireworks(ctx));
+    ctx.addUpdater(new Campfire(ctx));
+    ctx.addUpdater(new Priest(ctx));
     atmosphere.addLanterns(["tavern", "gate", "well", "blacksmith"].map((name) => landmark(name)).filter((point): point is Vec2 => point !== null)
       .map((point) => ({ x: point.x, y: nav.groundAt(point.x, point.z, 0), z: point.z })));
     ready = true;
@@ -1207,6 +1306,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     flames.update(delta);
     smoke.update(delta);
     slashes.update(delta);
+    atmosphere.rain = weather?.amount ?? 0;
+    atmosphere.flash = weather?.flash ?? 0;
     atmosphere.update(raw, dayNight.daylight, dayNight.progress, dayNight.phase, camera, controls.target);
     if (ready) syncLabels();
     labels.update(camera, canvas.clientWidth, canvas.clientHeight);
@@ -1243,6 +1344,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       decor?.setEnabled(on);
       ecology.setSnowy(on);
     },
+    setWeather: (mode) => {
+      weatherMode = mode;
+      weather?.setMode(mode, simTime);
+    },
     centerView: () => {
       const toTarget = new THREE.Vector3(center.x, 0.6, center.z);
       centerTween = {
@@ -1278,6 +1383,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       phase: dayNight.phase,
       daylight: dayNight.daylight,
       snowy: christmasOn,
+      raining: weather?.isRaining ?? false,
       guards: ready ? ecology.guardsOnDuty : 0,
       bounds,
       center,
@@ -1309,6 +1415,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       decor?.dispose();
       chimney?.dispose();
       gifts?.dispose();
+      weather?.dispose();
+      updaters.forEach((updater) => updater.dispose?.());
+      updaters.length = 0;
       sleigh?.dispose();
       atmosphere.dispose();
       sparks.dispose();
@@ -1321,6 +1430,14 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     },
   };
 }
+
+/** Small hoppers: bob height in metres, the speed they start at, the speed of a full hop, and the hop rate. */
+const HOPS: Partial<Record<Species["key"], { height: number; from: number; full: number; rate: number }>> = {
+  hare: { height: 0.11, from: 0.8, full: 2.5, rate: 11 },
+  frog: { height: 0.07, from: 0.15, full: 1, rate: 10 },
+  giantfrog: { height: 0.11, from: 0.15, full: 1, rate: 8 },
+  cricket: { height: 0.06, from: 0.15, full: 1.2, rate: 14 },
+};
 
 function concat(a: Float32Array, b: Float32Array) {
   const result = new Float32Array(a.length + b.length);
