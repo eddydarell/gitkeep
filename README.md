@@ -61,7 +61,9 @@ The Δ between them is shown for live sessions (this realm), for today and for e
 
 ## The village
 
-The scene is full-screen and every panel floats above it: **Agents** (left), **Chronicle** and the character **inspector** (right), and the **Village** dock (bottom). Each panel collapses to a small tab, and `H` hides all interface for an unobstructed view (the choice is remembered). Shortcuts: `H` hide/show interface, `1`–`9` follow an agent, `O` overview, `F` follow, `Esc` close.
+The scene is full-screen and every panel floats above it: **Agents** (left), **Chronicle** and the character **inspector** (right), and the **Village** dock (bottom). Each panel folds vertically down to its header bar (it keeps its width), and `H` hides all interface for an unobstructed view (the choice is remembered). Shortcuts: `H` hide/show interface, `1`–`9` follow an agent, `O` overview, `C` re-centre the camera on the village (also the crosshair button in the top bar), `F` follow, `N` day/night, `X` Christmas, `Esc` close.
+
+Click a villager or agent and they turn to you, wave and say something about the repository (commit count, last commit, busiest file…) or about agent usage (tokens, cost, models, tools). With Christmas on, click Santa for a twirl and a shower of gifts. Agents are given unique names derived from their session, and the townhall chimney smokes.
 
 How the world works:
 
@@ -69,6 +71,13 @@ How the world works:
 - Movement has acceleration, limited turn rates, predictive avoidance and priorities (bear/dragon, guards and hunters, then agents, villagers, then animals). Idle characters step aside rather than being shoved, and anyone stuck re-plans.
 - Cats hunt rats and pigeons; foxes hunt hares. A bear wanders in from the far edge; guards march out from the watchtower, surround it with swords and shields, and it retreats when its health runs out. The dragon arrives, circles and strafes (archers shoot at it), lands, fights, and takes off again. Everyone else flees; pigeons fly. Victims respawn after a short delay.
 - Encounter buttons require an idle live realm (or demo mode). Sound is muted by default. When enabled, whimsical medieval music plays while the village is at peace and crossfades to epic battle music during a bear or dragon attack (or a failed run), returning to peace a few seconds after it ends. Tracks are CC0 files in `public/audio/music/`; see `public/audio/CREDITS.md`. Short interface cues are still synthesized with Web Audio.
+
+### Day, night and Christmas
+
+- **Day and night** run on a 25-minute loop (15 minutes of day, 10 of night, with ~40 s dusk and dawn fades). It follows simulation time, so the 2× and 4× speeds shorten it. The **Day/Night** button (or `N`) jumps to the other half. At night the sky darkens, stars and lanterns come out and the music softens. Villagers walk home and disappear, the cat, chickens, pigeons and rats go to roost (they return at dawn), and no bear or dragon will attack (a visit in progress ends at dusk, and the Bear and Dragon encounter buttons are disabled). Hares, the fox and owls roam, and three guards with torches patrol between the landmarks. OpenCode agents stay visible and keep working.
+- **Christmas** (button or `X`, remembered) covers the village in snow with falling flakes, swaps the oak nearest the square for the Christmas tree, and sets out a snowman, a mailbox and a cut tree (solid to pathfinding). Santa wanders in now and then (jingle bells on arrival; also under **Encounters → Santa**), owls become snowy owls, and on snowy nights Santa's sleigh and four reindeer fly over with a "ho ho ho" (also **Encounters → Sleigh**).
+- **Biscuit the farm dog** is a permanent resident. By day he follows villagers around; when a bear, the dragon or the fox comes near he runs out to a stand-off distance, faces it and barks (he can't be hurt). At night he sleeps near the guildhall, and wakes with a growl and a bark if the fox comes close.
+- **Sound effects** are real recordings in `public/audio/sfx/` (jingle bells, "ho ho ho", dog bark, bear growl, dragon roar, cat meow, bird chirp, chicken cluck). Music and effects have separate volume sliders. Attributions are available in Settings > Attributions.
 
 ## Development
 

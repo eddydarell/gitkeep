@@ -1,14 +1,22 @@
 import { Music, type MusicMood } from "./audio/Music";
+import { Sfx } from "./audio/Sfx";
+import { shouldPlayDuringAttack } from "./audio/threatPolicy";
+import type { SoundCue } from "./world/context";
 
 type Cue = "quest" | "spawn" | "permission" | "attack" | "complete";
 
 export class VillageAudio {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private music: Music | null = null;
+  private sfx: Sfx | null = null;
+  private night = false;
+  private underAttack = false;
   private enabled = false;
-  private volume = 0.35;
+  private readonly masterLevel = 0.35;
   private musicLevel = 0.7;
+  private sfxLevel = 0.8;
   private mood: MusicMood = "peace";
   private calmTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -16,8 +24,12 @@ export class VillageAudio {
     return this.enabled;
   }
 
-  get masterVolume() {
-    return this.volume;
+  get musicVolume() {
+    return this.musicLevel;
+  }
+
+  get sfxVolume() {
+    return this.sfxLevel;
   }
 
   async setEnabled(enabled: boolean) {
@@ -30,22 +42,39 @@ export class VillageAudio {
     if (!this.context) this.initialize();
     await this.context?.resume();
     this.music?.start();
-    this.master?.gain.setTargetAtTime(this.volume, this.context?.currentTime ?? 0, 0.12);
+    this.master?.gain.setTargetAtTime(this.masterLevel, this.context?.currentTime ?? 0, 0.12);
   }
 
-  setVolume(value: number) {
-    this.volume = Math.max(0, Math.min(1, value));
-    if (this.enabled) this.master?.gain.setTargetAtTime(this.volume, this.context?.currentTime ?? 0, 0.08);
+  setSfxVolume(value: number) {
+    this.sfxLevel = Math.max(0, Math.min(1, value));
+    this.sfxGain?.gain.setTargetAtTime(this.sfxLevel, this.context?.currentTime ?? 0, 0.05);
   }
 
   setMusicVolume(value: number) {
     this.musicLevel = Math.max(0, Math.min(1, value));
-    this.music?.setVolume(this.musicLevel);
+    this.music?.setVolume(this.musicLevel * (this.night ? 0.55 : 1));
+  }
+
+  /** Music is turned down at night. */
+  setNight(night: boolean) {
+    this.night = night;
+    this.music?.setVolume(this.musicLevel * (night ? 0.55 : 1));
+    this.sfx?.setCrickets(night && !this.underAttack);
+  }
+
+  /** A short effect such as bells, a bark or Santa's laugh; volume reflects distance from the camera. */
+  playSfx(cue: SoundCue, volume = 1) {
+    if (!this.enabled) return;
+    if (this.underAttack && !shouldPlayDuringAttack(cue)) return;
+    if (!this.context) this.initialize();
+    this.sfx?.play(cue, volume);
   }
 
   /** Epic music while the village is under attack; whimsical music once it has been calm for a while. */
   setThreat(active: boolean) {
     clearTimeout(this.calmTimer);
+    this.underAttack = active;
+    this.sfx?.setCrickets(this.night && !active);
     if (active) {
       this.applyMood("battle");
       return;
@@ -62,7 +91,7 @@ export class VillageAudio {
     if (!this.enabled) return;
     if (!this.context) this.initialize();
     const context = this.context;
-    const master = this.master;
+    const master = this.sfxGain;
     if (!context || !master) return;
     const notes: Record<Cue, number[]> = {
       quest: [392, 523, 659],
@@ -91,20 +120,28 @@ export class VillageAudio {
     clearTimeout(this.calmTimer);
     this.music?.dispose();
     this.music = null;
+    this.sfx = null;
     this.context?.close();
     this.context = null;
     this.master = null;
+    this.sfxGain = null;
   }
 
   private initialize() {
     const context = new AudioContext();
     const master = context.createGain();
-    master.gain.value = this.enabled ? this.volume : 0;
+    master.gain.value = this.enabled ? this.masterLevel : 0;
     master.connect(context.destination);
     this.context = context;
+    const sfxGain = context.createGain();
+    sfxGain.gain.value = this.sfxLevel;
+    sfxGain.connect(master);
     this.master = master;
-    this.music = new Music(context, master, this.musicLevel);
+    this.sfxGain = sfxGain;
+    this.music = new Music(context, master, this.musicLevel * (this.night ? 0.55 : 1));
+    this.sfx = new Sfx(context, sfxGain);
     this.music.setMood(this.mood);
+    this.sfx.setCrickets(this.night && !this.underAttack);
   }
 }
 

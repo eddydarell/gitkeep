@@ -28,6 +28,8 @@ export interface DragonState {
   goArounds: number;
   breathUntil: number;
   breathStartedAt: number;
+  /** True once the flame sound has played for the current ground breath. */
+  flameSounded: boolean;
   nextBreathAt: number;
   nextHitAt: number;
   nextWanderAt: number;
@@ -71,6 +73,7 @@ export class DragonController {
       goArounds: 0,
       breathUntil: 0,
       breathStartedAt: 0,
+      flameSounded: false,
       nextBreathAt: 0,
       nextHitAt: 0,
       nextWanderAt: 0,
@@ -101,6 +104,14 @@ export class DragonController {
     }
     if (actor.airborne && actor.hp !== undefined && actor.hp <= (actor.maxHp ?? 1) * 0.2 &&
         state.phase !== "fly-out" && state.phase !== "takeoff") this.retreat(actor, state, now);
+  }
+
+  /** Sends the dragon away without a fight (used when night falls). */
+  dismiss(actor: Actor, now: number) {
+    const state = actor.dragon;
+    if (!state || state.phase === "fly-out" || state.phase === "takeoff") return;
+    if (actor.airborne) this.retreat(actor, state, now);
+    else this.beginTakeoff(actor, state, now);
   }
 
   /** Overrides wing, leg and tail bones after the mixer has run. */
@@ -264,6 +275,7 @@ export class DragonController {
     const diveAltitude = state.exitDirection ? 8.5 : Math.max(3.6, Math.min(8.5, distance * 0.55));
     this.flightStep(actor, state, aim, diveAltitude, CRUISE + 0.8, delta, 1.2);
     if (!state.exitDirection && distance < 14 && distance > 2.5) {
+      if (now >= state.breathUntil) this.ctx.sound("flame", { x: position.x, z: position.z });
       this.breathe(actor, now, 0.32);
       state.breathUntil = now + 0.1;
     }
@@ -335,6 +347,7 @@ export class DragonController {
       });
     }
     ctx.shake(0.45);
+    ctx.sound("roar", { x: position.x, z: position.z });
   }
 
   private grounded(actor: Actor, state: DragonState, delta: number, now: number) {
@@ -347,7 +360,13 @@ export class DragonController {
       return;
     }
     if (now < state.breathUntil) {
-      if (now - state.breathStartedAt > 0.8) this.breathe(actor, now, 0.05);
+      if (now - state.breathStartedAt > 0.8) {
+        if (!state.flameSounded) {
+          state.flameSounded = true;
+          ctx.sound("flame", { x: actor.object.position.x, z: actor.object.position.z });
+        }
+        this.breathe(actor, now, 0.05);
+      }
       return;
     }
     if (now >= state.nextBreathAt) {
@@ -368,6 +387,7 @@ export class DragonController {
         ctx.loco.stop(actor);
         ctx.oneShot(actor, "FireBreath");
         state.breathStartedAt = now;
+        state.flameSounded = false;
         state.breathUntil = now + 3.2;
         return;
       }

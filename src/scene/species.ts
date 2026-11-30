@@ -2,7 +2,7 @@ import type { Agent } from "../types";
 
 export type SpeciesKey =
   | "agent" | "apprentice" | "villager" | "soldier"
-  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "creature";
+  | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature";
 
 export interface Species {
   key: SpeciesKey;
@@ -37,6 +37,10 @@ export const SPECIES: Record<SpeciesKey, Species> = {
   stag: { key: "stag", height: 1.55, radius: 0.45, walk: 1.0, run: 4.4, turn: 4, accel: 5, priority: 28 },
   crow: { key: "crow", height: 0.45, radius: 0.15, walk: 0.5, run: 2.5, turn: 8, accel: 8, priority: 10, flyer: true },
   butterfly: { key: "butterfly", height: 0.25, radius: 0.1, walk: 0.4, run: 1.5, turn: 8, accel: 4, priority: 1, flyer: true },
+  dog: { key: "dog", height: 0.72, radius: 0.24, walk: 1.0, run: 4.2, turn: 8, accel: 7, priority: 22 },
+  owl: { key: "owl", height: 0.55, radius: 0.15, walk: 0.5, run: 2.5, turn: 8, accel: 8, priority: 10, flyer: true },
+  santa: { key: "santa", height: 1.85, radius: 0.36, walk: 1.15, run: 3, turn: 5, accel: 4, priority: 35 },
+  reindeer: { key: "reindeer", height: 1.35, radius: 0.4, walk: 1.0, run: 4, turn: 4, accel: 5, priority: 28 },
   creature: { key: "creature", height: 0.7, radius: 0.22, walk: 0.9, run: 3.2, turn: 6, accel: 5, priority: 15 },
 };
 
@@ -44,6 +48,9 @@ export function speciesFor(agent: Pick<Agent, "role" | "name" | "kind"> & { appr
   if (agent.kind === "agent") return agent.apprentice ? SPECIES.apprentice : SPECIES.agent;
   const identity = `${agent.role} ${agent.name}`.toLowerCase();
   if (agent.kind === "villager") return agent.soldier || identity.includes("soldier") ? SPECIES.soldier : SPECIES.villager;
+  if (identity.includes("santa")) return SPECIES.santa;
+  if (/\bdog\b/.test(identity)) return SPECIES.dog;
+  if (/\bowl\b/.test(identity)) return SPECIES.owl;
   if (identity.includes("bear")) return SPECIES.bear;
   if (identity.includes("dragon")) return SPECIES.dragon;
   if (identity.includes("stag") || identity.includes("deer")) return SPECIES.stag;

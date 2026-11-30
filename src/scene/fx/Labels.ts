@@ -25,6 +25,10 @@ interface LabelEntry {
   visible: boolean;
   signature: string;
   size: { width: number; height: number } | null;
+  bubble: HTMLDivElement | null;
+  /** Wall-clock time (ms) until which the bubble keeps the label on screen. */
+  bubbleUntil: number;
+  bubbleTimer: number;
 }
 
 /** Crisp HTML labels that follow world positions, rendered above the canvas. */
@@ -67,9 +71,32 @@ export class Labels {
     window.setTimeout(() => popup.remove(), 1900);
   }
 
+  /** Shows a speech bubble above a character for a few seconds; the name tag stays visible while it is up. */
+  say(id: string, text: string, ms = 4200) {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    window.clearTimeout(entry.bubbleTimer);
+    entry.bubble?.remove();
+    const bubble = document.createElement("div");
+    bubble.className = "label-bubble";
+    bubble.setAttribute("role", "status");
+    bubble.textContent = text.length > 150 ? `${text.slice(0, 149)}…` : text;
+    entry.element.appendChild(bubble);
+    entry.bubble = bubble;
+    entry.bubbleUntil = performance.now() + ms;
+    entry.bubbleTimer = window.setTimeout(() => {
+      bubble.classList.add("leaving");
+      window.setTimeout(() => {
+        bubble.remove();
+        if (entry.bubble === bubble) entry.bubble = null;
+      }, 220);
+    }, ms);
+  }
+
   remove(id: string) {
     const entry = this.entries.get(id);
     if (!entry) return;
+    window.clearTimeout(entry.bubbleTimer);
     entry.element.remove();
     this.entries.delete(id);
   }
@@ -84,7 +111,7 @@ export class Labels {
       const distance = cameraPosition.distanceTo(entry.anchor);
       const behind = this.projected.z > 1 || this.projected.z < -1;
       const prominent = entry.spec.alwaysVisible ?? (entry.spec.kind === "agent" || entry.spec.kind === "apprentice" || entry.spec.kind === "threat" || entry.spec.kind === "guard");
-      const shown = !behind && (prominent || entry.spec.selected || distance < 13);
+      const shown = !behind && (prominent || entry.spec.selected || distance < 13 || performance.now() < entry.bubbleUntil);
       if (shown !== entry.visible) {
         entry.visible = shown;
         entry.element.style.display = shown ? "" : "none";
@@ -122,7 +149,10 @@ export class Labels {
   }
 
   dispose() {
-    this.entries.forEach((entry) => entry.element.remove());
+    this.entries.forEach((entry) => {
+      window.clearTimeout(entry.bubbleTimer);
+      entry.element.remove();
+    });
     this.entries.clear();
   }
 
@@ -145,6 +175,7 @@ export class Labels {
     this.container.appendChild(element);
     const entry: LabelEntry = {
       element, title, subtitle, chip, bar, fill, anchor: new THREE.Vector3(), spec, visible: false, signature: "", size: null,
+      bubble: null, bubbleUntil: 0, bubbleTimer: 0,
     };
     this.entries.set(id, entry);
     return entry;

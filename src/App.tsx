@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity as ActivityIcon, AlertTriangle, Archive, ArrowUpRight, BookOpen, Brain, Check, ChevronDown, Cog,
-  Coins, Eye, EyeOff, GitBranch, GitFork, Globe, Hammer, History, ListChecks, ListFilter, Map, MessageSquare, Moon,
-  MousePointer2, Moon as MoonIcon, PenLine, Plus, Radio, RefreshCw, Search, Settings2, Shield, ShieldAlert, Sparkles,
-  Sun, Swords, Terminal, Users, Volume2, VolumeX, X,
+  Coins, Eye, EyeOff, GitBranch, GitFork, Globe, Hammer, History, ListChecks, ListFilter, LocateFixed, Map, MessageSquare, Moon,
+  MousePointer2, Moon as MoonIcon, MoonStar, PenLine, Plus, Radio, RefreshCw, Search, Settings2, Shield, ShieldAlert, Sparkles,
+  Snowflake, Sun, SunMedium, Swords, Terminal, Users, Volume2, VolumeX, X,
+  Music2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { mountVillageScene, type SceneHandle, type WildlifeTrigger } from "./scene/VillageScene";
+import { mountVillageScene, type Phase, type SceneHandle, type WildlifeTrigger } from "./scene/VillageScene";
 import { QuestBoard } from "./components/QuestBoard";
 import { HudPanel } from "./components/HudPanel";
+import { AttributionsModal } from "./components/AttributionsModal";
+import { Heart as HeartIcon } from "lucide-react";
 import { CostPanel } from "./components/CostPanel";
 import { villageAudio } from "./scene/VillageAudio";
 import { visibleInVillage, agentActivity } from "./scene/Behavior";
 import { ACTIVITY_LABEL } from "./scene/agents/poses";
 import { formatDelta, formatTokens, formatUsd, rollup, shortModel, totalTokens } from "./format";
-import type { Agent, AgentActivity, ChronicleEntry, Snapshot, UsageSummary, Village } from "./types";
+import { DEMO_FACTS, SANTA_LINES, chatterLines, pickLine, type ChatterInput } from "./chatter";
+import type { Agent, AgentActivity, ChronicleEntry, RepoFacts, Snapshot, UsageSummary, Village } from "./types";
 
 const DEMO_VILLAGE: Village = {
   id: "demo-village",
@@ -67,6 +71,21 @@ const DEMO_CHRONICLE: ChronicleEntry[] = [
 
 const API = "/api";
 const PANEL_KEY = "gitkeep-panels";
+const readVolume = (key: string, fallback: number) => {
+  if (typeof window === "undefined") return fallback;
+  const raw = window.localStorage.getItem(key);
+  const value = Number(raw);
+  return raw !== null && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
+};
+const CHRISTMAS_KEY = "gitkeep-christmas";
+const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boolean; festive?: boolean }> = [
+  { trigger: "bear", label: "Bear", hostile: true },
+  { trigger: "dragon", label: "Dragon", hostile: true },
+  { trigger: "rabbits", label: "Hares" },
+  { trigger: "rats", label: "Rats" },
+  { trigger: "santa", label: "Santa", festive: true },
+  { trigger: "sleigh", label: "Sleigh", festive: true },
+];
 const ACTIVITY_ICONS: Record<AgentActivity, LucideIcon> = {
   idle: MoonIcon, thinking: Brain, writing: PenLine, reading: BookOpen, editing: Hammer, shell: Terminal, web: Globe,
   todo: ListChecks, skill: Sparkles, subagent: GitFork, compacting: Archive, working: Cog, permission: ShieldAlert,
@@ -119,6 +138,8 @@ function App() {
   const [activeVillageId, setActiveVillageId] = useState<string | null>(null);
   const [mode, setMode] = useState<"overview" | "follow">("overview");
   const [showSetup, setShowSetup] = useState(false);
+  const [showAttributions, setShowAttributions] = useState(false);
+  const [clock, setClock] = useState<{ label: string; phase: Phase } | null>(null);
   const [repoPath, setRepoPath] = useState("");
   const [search, setSearch] = useState("");
   const [eventFilter, setEventFilter] = useState<"all" | "working" | "attention" | "complete">("all");
@@ -135,10 +156,16 @@ function App() {
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     typeof window !== "undefined" && window.localStorage.getItem("gitkeep-theme") === "light" ? "light" : "dark",
   );
+  const [phase, setPhase] = useState<Phase>("day");
+  const [christmas, setChristmas] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(CHRISTMAS_KEY) === "on");
   const [soundEnabled, setSoundEnabled] = useState(false);
-  const [soundVolume, setSoundVolume] = useState(0.35);
+  const [musicVolume, setMusicVolume] = useState(() => readVolume("gitkeep-music-volume", 0.7));
+  const [sfxVolume, setSfxVolume] = useState(() => readVolume("gitkeep-sfx-volume", 0.8));
   const [wildlifeEncounterStatus, setWildlifeEncounterStatus] = useState("");
   const lastSoundEvent = useRef<string | null>(null);
+  const [facts, setFacts] = useState<RepoFacts | null>(null);
+  const chatterRef = useRef<ChatterInput | null>(null);
+  const lastChatter = useRef<string | undefined>(undefined);
 
   const loadSnapshot = useCallback(async () => {
     try {
@@ -213,6 +240,30 @@ function App() {
   const attentionCount = agents.filter((agent) => agent.state === "attention").length;
   const workingCount = party.filter((agent) => agent.state === "working").length;
 
+  chatterRef.current = { village: selectedVillage, facts: selectedVillage.demo ? DEMO_FACTS : facts, agents, usage };
+
+  useEffect(() => {
+    setFacts(null);
+    if (selectedVillage.demo) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch(`${API}/repositories/${encodeURIComponent(selectedVillage.id)}/facts`);
+        if (!response.ok) return;
+        const body = (await response.json()) as { facts: RepoFacts | null };
+        if (!cancelled) setFacts(body.facts);
+      } catch {
+        // Chatter falls back to what the snapshot already knows.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5 * 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedVillage.demo, selectedVillage.id]);
+
   useEffect(() => {
     if (!selectedVillage.demo) return;
     let tick = 0;
@@ -275,6 +326,15 @@ function App() {
         setWorldThreat(active ? kind : null);
         if (active) villageAudio.play("attack");
       },
+      onPhaseChange: (next) => setPhase(next),
+      onSound: (cue, volume) => villageAudio.playSfx(cue, volume),
+      getChatter: (who, topic) => {
+        const input = chatterRef.current;
+        if (!input) return null;
+        const line = pickLine(topic === "santa" ? SANTA_LINES : chatterLines(input, who), lastChatter.current);
+        lastChatter.current = line ?? undefined;
+        return line;
+      },
       onProgress: (fraction) => setProgress(fraction),
       onReady: () => setSceneReady(true),
     });
@@ -294,13 +354,39 @@ function App() {
     sceneRef.current?.update(agents, selectedId, mode, underAttack);
   }, [agents, selectedId, mode, underAttack]);
   useEffect(() => { sceneRef.current?.setPlaybackSpeed(playbackSpeed); }, [playbackSpeed]);
-  useEffect(() => { villageAudio.setVolume(soundVolume); }, [soundVolume]);
+  useEffect(() => {
+    villageAudio.setMusicVolume(musicVolume);
+    window.localStorage.setItem("gitkeep-music-volume", String(musicVolume));
+  }, [musicVolume]);
+  useEffect(() => {
+    villageAudio.setSfxVolume(sfxVolume);
+    window.localStorage.setItem("gitkeep-sfx-volume", String(sfxVolume));
+  }, [sfxVolume]);
   useEffect(() => { villageAudio.setThreat(underAttack); }, [underAttack]);
+  useEffect(() => { villageAudio.setNight(phase === "night"); }, [phase]);
+  useEffect(() => {
+    sceneRef.current?.setChristmas(christmas);
+    window.localStorage.setItem(CHRISTMAS_KEY, christmas ? "on" : "off");
+  }, [christmas, sceneReady]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("gitkeep-theme", theme);
   }, [theme]);
   useEffect(() => { window.localStorage.setItem(PANEL_KEY, JSON.stringify(panels)); }, [panels]);
+  useEffect(() => {
+    if (!sceneReady) return;
+    const tick = () => {
+      const state = sceneRef.current?.clock();
+      if (!state) return;
+      setClock((current) => current && current.label === state.label && current.phase === state.phase ? current : { label: state.label, phase: state.phase });
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [sceneReady]);
+  useEffect(() => {
+    document.title = `${globalAttention.length > 0 ? "(!) " : ""}Gitkeep — ${selectedVillage.name}`;
+  }, [globalAttention.length, selectedVillage.name]);
 
   useEffect(() => {
     const latest = chronicle[0];
@@ -312,6 +398,17 @@ function App() {
     else if (latest.state === "working") villageAudio.play("spawn");
   }, [chronicle]);
 
+  const toggleDayNight = useCallback(() => {
+    const next = sceneRef.current?.togglePhase();
+    if (next) setPhase(next);
+  }, []);
+  const toggleChristmas = useCallback(() => setChristmas((current) => !current), []);
+  const centerView = useCallback(() => {
+    setSelectedId(null);
+    setMode("overview");
+    sceneRef.current?.centerView();
+  }, []);
+
   const togglePanel = useCallback((key: keyof PanelState) => setPanels((current) => ({ ...current, [key]: !current[key] })), []);
 
   useEffect(() => {
@@ -322,6 +419,9 @@ function App() {
       if (event.key === "h" || event.key === "H") togglePanel("hidden");
       else if (event.key === "Escape") { setSelectedId(null); setShowEncounters(false); setMode("overview"); }
       else if (event.key === "o" || event.key === "O") setMode("overview");
+      else if (event.key === "c" || event.key === "C") centerView();
+      else if (event.key === "n" || event.key === "N") toggleDayNight();
+      else if (event.key === "x" || event.key === "X") toggleChristmas();
       else if ((event.key === "f" || event.key === "F") && selectedId) setMode("follow");
       else if (/^[1-9]$/.test(event.key)) {
         const target = party[Number(event.key) - 1];
@@ -330,7 +430,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [party, selectedId, togglePanel]);
+  }, [party, selectedId, togglePanel, toggleDayNight, toggleChristmas, centerView]);
 
   const connectOpenCode = async () => {
     const response = await fetch(`${API}/opencode/start`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}" });
@@ -364,20 +464,33 @@ function App() {
     setSoundEnabled(enabled);
   };
 
+  const encounterBlock = (item: (typeof ENCOUNTERS)[number]): string | null => {
+    if (item.festive) return christmas ? null : "Turn on Christmas first";
+    if (item.hostile && phase === "night") return "The village is quiet at night. Switch to day first";
+    return canTriggerEncounters ? null : "Wait until this realm has no active OpenCode sessions";
+  };
+
   const triggerEncounter = (trigger: WildlifeTrigger) => {
     setShowEncounters(false);
-    if (!canTriggerEncounters) {
+    const item = ENCOUNTERS.find((entry) => entry.trigger === trigger)!;
+    const blocked = encounterBlock(item);
+    if (blocked) {
+      setError(`${item.label}: ${blocked.toLowerCase()}.`);
+      return;
+    }
+    if (!item.festive && !canTriggerEncounters) {
       setError("Encounters are available when the selected realm has no active OpenCode sessions.");
       return;
     }
     const started = sceneRef.current?.triggerWildlife(trigger);
     if (!started) {
-      setError("That encounter is already happening or the village is still loading.");
+      setError(item.festive && phase === "day" && trigger === "santa" ? "Santa is already visiting, or the village is still loading." : "That encounter is already happening or the village is still loading.");
       return;
     }
-    setWildlifeEncounterStatus(`${trigger === "rabbits" ? "Hares" : trigger} arrived`);
+    setWildlifeEncounterStatus(trigger === "sleigh" ? "Sleigh incoming" : `${item.label} arrived`);
     window.setTimeout(() => setWildlifeEncounterStatus(""), 4500);
-    villageAudio.play(trigger === "bear" || trigger === "dragon" ? "attack" : "spawn");
+    if (item.hostile) villageAudio.play("attack");
+    else if (!item.festive) villageAudio.play("spawn");
   };
 
   const answerPermission = async (agent: Agent, decision: "once" | "always" | "reject") => {
@@ -423,7 +536,7 @@ function App() {
   const children = (agent: Agent) => party.filter((other) => other.parentSessionId === agent.sessionId);
   const roots = party.filter((agent) => !agent.parentSessionId || !party.some((other) => other.sessionId === agent.parentSessionId));
   const hidden = panels.hidden;
-  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : "Peaceful";
+  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
   const selectedKids = selectedAgent ? children(selectedAgent) : [];
   const selectedRollup = selectedAgent ? rollup([selectedAgent, ...selectedKids]) : null;
   const selectedChronicle = selectedAgent ? chronicle.filter((entry) => entry.sessionId === selectedAgent.sessionId).slice(0, 6) : [];
@@ -488,6 +601,11 @@ function App() {
           </>}
           <button className="subtle-button" onClick={() => setShowSetup(true)} title="Add realm"><Plus size={14} /><span>Realm</span></button>
           <span className="top-divider" />
+          {clock && <span className={`clock-pill ${clock.phase}`} title="In-game time" aria-label={`In-game time ${clock.label}`}>{clock.phase === "night" ? <MoonStar size={13} /> : <SunMedium size={13} />}<span className="clock-time">{clock.label}</span></span>}
+          <button className={`subtle-button toggle-button ${phase === "night" ? "on" : ""}`} onClick={toggleDayNight} aria-pressed={phase === "night"} title={phase === "night" ? "Night: switch to day (N)" : "Day: switch to night (N)"}>{phase === "night" ? <MoonStar size={14} /> : <SunMedium size={14} />}<span>{phase === "night" ? "Night" : "Day"}</span></button>
+          <button className={`subtle-button toggle-button ${christmas ? "on" : ""}`} onClick={toggleChristmas} aria-pressed={christmas} title={christmas ? "Christmas on: click to melt the snow (X)" : "Make the village snowy for Christmas (X)"}><Snowflake size={14} /><span>Christmas</span></button>
+          <span className="top-divider" />
+          <button className="icon-button" aria-label="Center view" title="Center view (C)" onClick={centerView}><LocateFixed size={16} /></button>
           <button className={`icon-button ${soundEnabled ? "sound-on" : ""}`} aria-label={soundEnabled ? "Mute village audio" : "Enable village audio"} title={soundEnabled ? "Mute" : "Enable sound"} onClick={() => void toggleAudio()}>{soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
           <button className="icon-button" aria-label="Toggle theme" title="Toggle theme" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
           <button className="icon-button" aria-label="Setup" title="Setup and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={16} /></button>
@@ -598,21 +716,27 @@ function App() {
                 <div className="encounter-menu">
                   <button className="subtle-button" onClick={() => setShowEncounters((value) => !value)} aria-expanded={showEncounters}><Swords size={13} />{wildlifeEncounterStatus || "Encounters"}</button>
                   {showEncounters && <div className="popover" role="menu">
-                    {(["bear", "dragon", "rabbits", "rats"] as WildlifeTrigger[]).map((trigger) => (
-                      <button key={trigger} role="menuitem" disabled={!canTriggerEncounters} title={canTriggerEncounters ? `Trigger ${trigger} encounter` : "Wait until this realm has no active OpenCode sessions"} onClick={() => triggerEncounter(trigger)}>
-                        {trigger === "rabbits" ? "Hares" : trigger === "rats" ? "Rats" : trigger === "bear" ? "Bear" : "Dragon"}
-                      </button>
-                    ))}
+                    {ENCOUNTERS.map((item) => {
+                      const blocked = encounterBlock(item);
+                      return (
+                        <button key={item.trigger} role="menuitem" disabled={blocked !== null} title={blocked ?? `Trigger ${item.label.toLowerCase()} encounter`} onClick={() => triggerEncounter(item.trigger)}>
+                          {item.label}
+                        </button>
+                      );
+                    })}
                   </div>}
                 </div>
-                {soundEnabled && <label className="volume-control"><Volume2 size={12} /><input aria-label="Master volume" type="range" min="0" max="1" step="0.01" value={soundVolume} onChange={(event) => setSoundVolume(Number(event.target.value))} /></label>}
+                {soundEnabled && <>
+                  <label className="volume-control" title="Music volume"><Music2 size={12} /><input aria-label="Music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))} /></label>
+                  <label className="volume-control" title="Effects volume"><Volume2 size={12} /><input aria-label="Effects volume" type="range" min="0" max="1" step="0.01" value={sfxVolume} onChange={(event) => setSfxVolume(Number(event.target.value))} onPointerUp={() => villageAudio.playSfx("bark", 1)} /></label>
+                </>}
               </div>
               {snapshot?.playbackDelayMs ? <div className="delay-notice"><AlertTriangle size={12} />Scene is {Math.round(snapshot.playbackDelayMs / 1000)}s behind live</div> : <div className="delay-ok"><Check size={12} />Scene is up to date</div>}
             </div>
           </div>
         </HudPanel>
       </div>
-      <div className="scene-hint">DRAG TO ORBIT · SCROLL TO ZOOM · <kbd>H</kbd> HIDE UI · <kbd>1</kbd>–<kbd>9</kbd> FOLLOW AGENT</div>
+      <div className="scene-hint">DRAG TO ORBIT · SCROLL TO ZOOM · <kbd>C</kbd> CENTER · <kbd>H</kbd> HIDE UI · <kbd>1</kbd>–<kbd>9</kbd> FOLLOW AGENT</div>
 
       {showSetup && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSetup(false); }}>
         <section className="setup-modal">
@@ -635,9 +759,11 @@ function App() {
           }} /><span><strong>Native permission alerts</strong><small>Show a minimal macOS notification while Gitkeep is running.</small></span></label>
           {snapshot?.setup.opencode !== "connected" && <button className="secondary-wide" onClick={() => void connectOpenCode()}><RefreshCw size={15} /> Discover / start OpenCode</button>}
           <form className="repo-form" onSubmit={addRepository}><label htmlFor="repo-path">Add a local repository</label><div className="input-action"><input id="repo-path" value={repoPath} onChange={(event) => setRepoPath(event.target.value)} placeholder="/Users/you/Dev/project" required /><button type="submit"><Plus size={15} /> Add</button></div><small>Enter the path to a Git checkout. No files are read or changed.</small></form>
+          <button className="attr-launch" onClick={() => { setShowSetup(false); setShowAttributions(true); }}><HeartIcon size={14} /><span>Sounds, music &amp; credits</span><ArrowUpRight size={13} /></button>
           <div className="modal-foot"><span><Shield size={13} />Local-only · minimal data</span><button className="text-button" onClick={() => setShowSetup(false)}>Continue to demo <ArrowUpRight size={14} /></button></div>
         </section>
       </div>}
+      {showAttributions && <AttributionsModal onBack={() => { setShowAttributions(false); setShowSetup(true); }} onClose={() => setShowAttributions(false)} />}
       {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
       {(!sceneReady || loading) && (

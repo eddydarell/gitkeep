@@ -67,6 +67,21 @@ export function boxTriangles(x: number, z: number, width: number, depth: number,
   return Float32Array.from(result);
 }
 
+/** A box filled in with nested walls, so the whole footprint (not just its outline) is blocked. */
+export function solidBoxTriangles(x: number, z: number, width: number, depth: number, y0: number, y1: number): Float32Array {
+  const parts: Float32Array[] = [];
+  for (let inset = 0; inset < Math.min(width, depth) / 2; inset += 0.15) {
+    parts.push(boxTriangles(x, z, width - inset * 2, depth - inset * 2, y0, y1));
+  }
+  const merged = new Float32Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  parts.forEach((part) => {
+    merged.set(part, offset);
+    offset += part.length;
+  });
+  return merged;
+}
+
 /** Flat ground disc used when the village model cannot be loaded. */
 export function fallbackNavSource(radius = 19): NavSource {
   const ground: number[] = [];

@@ -6,8 +6,9 @@ import type { NavGrid, Vec2 } from "../nav/NavGrid";
 import type { AnimRig } from "./AnimRig";
 import type { DragonState } from "../world/Dragon";
 import type { FightState } from "../world/Combat";
+import type { GreetState } from "../world/Greetings";
 
-export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "stag" | "crow" | "butterfly";
+export type WildlifeKind = "cat" | "rat" | "pigeon" | "chicken" | "fox" | "rabbit" | "bear" | "dragon" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa";
 export type ActorMode = "roaming" | "fleeing" | "hunting" | "incursion" | "exiting" | "flying" | "fighting" | "dying" | "entering" | "leaving";
 
 export interface Actor extends Agent {
@@ -68,6 +69,8 @@ export interface Actor extends Agent {
   flight?: { direction: THREE.Vector3; height: number; speed: number };
   dragon?: DragonState;
   fight?: FightState;
+  /** Set while the character is waving back at a click (or Santa is celebrating). */
+  greet?: GreetState;
   displayCost?: number;
   agentBehavior?: string;
   oneShotUntil?: number;
@@ -75,6 +78,17 @@ export interface Actor extends Agent {
   atStation: boolean;
   slot?: Vec2;
   leaveDeadline?: number;
+
+  /** Dog behaviour: lying down for the night, guarding against a threat, following a villager. */
+  sleeping?: boolean;
+  alerted?: boolean;
+  barkedAt?: number;
+  nextBarkAt?: number;
+  followId?: string;
+  followUntil?: number;
+  nextFollowAt?: number;
+  followReplanAt?: number;
+  sleepSpot?: Vec2;
 }
 
 export function actorPriority(actor: Actor): number {

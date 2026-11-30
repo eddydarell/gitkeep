@@ -57,6 +57,8 @@ export class NavGrid {
   private heapKeys: Float32Array;
   private heapItems: Int32Array;
   private heapSize = 0;
+  private source: NavSource | null = null;
+  private settings = { stepHeight: 0.3, headroom: 1.7, mainClearance: 0.45 };
 
   private constructor(minX: number, minZ: number, width: number, height: number, cell: number) {
     this.cell = cell;
@@ -123,7 +125,25 @@ export class NavGrid {
     grid.rasterBlockers(source.obstacles, grid.ground, stepHeight, headroom);
     grid.computeClearance();
     grid.computeRegions(mainClearance);
+    grid.source = source;
+    grid.settings = { stepHeight, headroom, mainClearance };
     return grid;
+  }
+
+  /** Recomputes blocking with extra solid triangles (e.g. seasonal props); pass null to remove them. */
+  reblock(extra: Float32Array | null) {
+    const source = this.source;
+    if (!source) return;
+    const { stepHeight, headroom, mainClearance } = this.settings;
+    for (let index = 0; index < this.blocked.length; index += 1) this.blocked[index] = Number.isNaN(this.ground[index]) ? 1 : 0;
+    this.rasterBlockers(source.water, null, 0, 0);
+    this.rasterBlockers(source.obstacles, this.ground, stepHeight, headroom);
+    if (extra && extra.length) this.rasterBlockers(extra, this.ground, stepHeight, headroom);
+    this.computeClearance();
+    this.regionBig.fill(0);
+    this.regionSmall.fill(0);
+    this.computeRegions(mainClearance);
+    this.cellLists.clear();
   }
 
   index(x: number, z: number): number {

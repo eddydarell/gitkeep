@@ -13,6 +13,8 @@ import { createOpenCodeSession, discoverOpenCode, loadModelPrices, promptOpenCod
 import { safeEventSummary, stateForEvent } from "./privacy.js";
 import { interpretEvent } from "./events.js";
 import { UsageTracker } from "./usage.js";
+import { assignAgentNames, pickAgentName } from "./names.js";
+import { collectRepoFacts } from "./facts.js";
 
 const execFileAsync = promisify(execFile);
 const app = express();
@@ -124,7 +126,7 @@ async function updateAllVillages() {
     });
     return (await Promise.all(requests)).flat();
   }));
-  agents = results.flat().map((agent) => {
+  agents = assignAgentNames(results.flat(), previousAgents).map((agent) => {
     const previous = previousAgents.find((item) => item.sessionId === agent.sessionId);
     if (agent.tokens) active.apply(agent.sessionId, agent.tokens, agent.reportedCostUsd, agent.model ?? previous?.model);
     const usage = active.session(agent.sessionId);
@@ -194,7 +196,7 @@ async function handleOpenCodeEvent(input: unknown) {
     const created: Agent = {
       id: `session-${sessionId}`,
       sessionId,
-      name: `Agent ${sessionId.slice(0, 6)}`,
+      name: pickAgentName(sessionId, new Set(agents.map((agent) => agent.name))),
       role: "Coding agent",
       state: state ?? "idle",
       kind: "agent",
@@ -520,6 +522,13 @@ app.get("/api/github/:id/projects/:owner/:number/items", async (req, res) => {
     const detail = error as NodeJS.ErrnoException & { stderr?: string };
     res.status(502).json({ error: detail.stderr?.trim() || "Could not load project items" });
   }
+});
+
+app.get("/api/repositories/:id/facts", async (req, res) => {
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  res.json({ facts: await collectRepoFacts(village.path) });
 });
 
 app.get("/api/repositories/:id/worktrees", async (req, res) => {

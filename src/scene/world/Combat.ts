@@ -142,6 +142,7 @@ export class Combat {
     this.engagedAt = 0;
     const { ctx } = this;
     const tower = ctx.landmark("watchtower") ?? ctx.center;
+    ctx.sound("deploy", tower);
     const melee = 3;
     const archers = threat.wildlife === "dragon" ? 2 : 0;
     for (let index = 0; index < melee + archers; index += 1) {
@@ -218,6 +219,7 @@ export class Combat {
     fight.phaseStartedAt = this.ctx.now();
     fight.stunnedUntil = this.ctx.now() + stun;
     this.ctx.loco.stop(actor);
+    this.ctx.sound("hurt", { x: actor.object.position.x, z: actor.object.position.z });
     this.ctx.sparks.burst(actor.object.position.clone().setY(actor.object.position.y + 1), 8, { spread: 3, life: 0.4, size: 0.12, color: 0xffe2a0, gravity: 4 });
   }
 
@@ -234,6 +236,7 @@ export class Combat {
     this.updateArrows(delta);
     if (threat && !this.engagedAt && this.guards.some((guard) => guard.fight?.role === "melee" && ["ready", "windup", "strike", "recover"].includes(guard.fight.phase))) {
       this.engagedAt = now;
+      ctx.sound("scream", { x: threat.object.position.x, z: threat.object.position.z });
     }
   }
 
@@ -321,6 +324,7 @@ export class Combat {
         if (now >= fight.nextAttackAt) {
           fight.phase = "windup";
           fight.phaseStartedAt = now;
+          if (Math.random() < 0.45) ctx.sound("attack", { x: guard.object.position.x, z: guard.object.position.z });
         }
         this.poseGuard(guard, READY_POSE, delta);
         break;
@@ -362,6 +366,7 @@ export class Combat {
     hit.y += 1.1;
     const yaw = Math.atan2(threat.object.position.x - guard.object.position.x, threat.object.position.z - guard.object.position.z);
     ctx.slashes.spawn(hit, yaw + Math.PI / 2, 0.5);
+    ctx.sound("swing", { x: guard.object.position.x, z: guard.object.position.z });
     ctx.sparks.burst(hit.clone().addScaledVector(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), 0.5), 7, {
       velocity: new THREE.Vector3(0, 1.2, 0), spread: 3, life: 0.35, size: 0.1, color: 0xffe9a8, gravity: 5,
     });
@@ -427,6 +432,7 @@ export class Combat {
     mesh.position.copy(start);
     ctx.scene.add(mesh);
     this.arrows.push({ mesh, velocity, age: 0, shooterId: guard.id });
+    ctx.sound("arrow", { x: guard.object.position.x, z: guard.object.position.z });
     ctx.sparks.emit({ position: start, velocity: new THREE.Vector3(0, 0.3, 0), life: 0.25, size: 0.18, color: 0xfff1c4 });
   }
 

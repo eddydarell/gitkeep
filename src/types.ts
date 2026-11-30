@@ -157,3 +157,16 @@ export interface Worktree {
   branch: string;
   dirty: boolean;
 }
+
+/** Facts read from a repository's git history, used for villager chatter. */
+export interface RepoFacts {
+  commitCount: number;
+  branchCount: number;
+  commitsToday: number;
+  lastCommit?: { subject: string; author: string; ago: string };
+  /** Most active author among the recent commits. */
+  topAuthor?: { name: string; commits: number };
+  firstCommitAgo?: string;
+  /** The file touched by the most recent commits. */
+  hotFile?: { path: string; changes: number };
+}

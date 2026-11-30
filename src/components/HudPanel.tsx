@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 
 interface HudPanelProps {
   title: string;
@@ -14,20 +14,13 @@ interface HudPanelProps {
   actions?: ReactNode;
 }
 
-/** A floating glass panel that collapses to a small tab so the village stays in view. */
+/** A floating glass panel that folds vertically down to its header so the village stays in view. */
 export function HudPanel({ title, eyebrow, side, collapsed, onToggle, icon, badge, className = "", children, actions }: HudPanelProps) {
-  if (collapsed) {
-    return (
-      <button className={`hud-tab hud-tab-${side} ${className}`} onClick={onToggle} aria-label={`Show ${title}`} title={`Show ${title}`}>
-        {icon}
-        <span>{title}</span>
-        {badge !== undefined && badge !== null && <em>{badge}</em>}
-        {side === "left" ? <ChevronRight size={14} /> : side === "right" ? <ChevronLeft size={14} /> : <ChevronUp size={14} />}
-      </button>
-    );
-  }
+  // Panels hang from the top on the sides and sit on the bottom edge below, so they fold towards their anchor.
+  const foldsUp = side !== "bottom";
+  const Chevron = collapsed === foldsUp ? ChevronDown : ChevronUp;
   return (
-    <section className={`hud-panel hud-panel-${side} ${className}`} aria-label={title}>
+    <section className={`hud-panel hud-panel-${side} ${collapsed ? "collapsed" : ""} ${className}`} aria-label={title}>
       <header className="hud-panel-head">
         <span className="hud-panel-icon">{icon}</span>
         <div className="hud-panel-title">
@@ -36,11 +29,13 @@ export function HudPanel({ title, eyebrow, side, collapsed, onToggle, icon, badg
         </div>
         {badge !== undefined && badge !== null && <em className="hud-badge">{badge}</em>}
         {actions}
-        <button className="hud-collapse" onClick={onToggle} aria-label={`Hide ${title}`} title={`Hide ${title}`}>
-          {side === "left" ? <ChevronLeft size={15} /> : side === "right" ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+        <button className="hud-collapse" onClick={onToggle} aria-expanded={!collapsed} aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`} title={`${collapsed ? "Expand" : "Collapse"} ${title}`}>
+          <Chevron size={15} />
         </button>
       </header>
-      <div className="hud-panel-body">{children}</div>
+      <div className="hud-panel-fold" aria-hidden={collapsed}>
+        <div className="hud-panel-body">{children}</div>
+      </div>
     </section>
   );
 }

@@ -1,0 +1,118 @@
+import * as THREE from "three";
+import type { Agent } from "../../types";
+import type { Actor } from "../actors/Actor";
+import { disposeObject } from "../agents/poses";
+import type { Vec2 } from "../nav/NavGrid";
+import type { WorldContext } from "./context";
+
+const STOPS = ["watchtower", "gate", "well", "tavern", "market-stall", "blacksmith", "chapel", "house-two-story"] as const;
+const GUARDS = 3;
+
+function torch() {
+  const group = new THREE.Group();
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.5, 6), new THREE.MeshStandardMaterial({ color: 0x5b3f29 }));
+  const flame = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb04a }));
+  flame.position.y = 0.3;
+  group.add(stick, flame);
+  group.position.set(0.4, 0.95, 0.3);
+  return group;
+}
+
+/** Guards who patrol the village between its landmarks while everyone else sleeps. */
+export class NightWatch {
+  private guards: Actor[] = [];
+  private readonly torches = new Map<string, THREE.Group>();
+  private readonly cursor = new Map<string, number>();
+  private serial = 0;
+  private route: Vec2[] = [];
+  private active = false;
+  private readonly flame = new THREE.Vector3();
+
+  constructor(private readonly ctx: WorldContext) {}
+
+  get count() {
+    return this.guards.filter((guard) => !guard.disposed).length;
+  }
+
+  begin() {
+    if (this.active) return;
+    this.active = true;
+    const { ctx } = this;
+    this.route = STOPS.map((name) => ctx.landmark(name)).filter((point): point is Vec2 => point !== null);
+    const tower = ctx.landmark("watchtower") ?? ctx.center;
+    for (let index = 0; index < GUARDS; index += 1) {
+      const id = `night-guard-${++this.serial}`;
+      const agent: Agent = { id, sessionId: id, name: `Night guard ${this.serial}`, role: "Village soldier", state: "idle", kind: "villager", color: "#8192a4" };
+      const free = ctx.nav.bestCellNear(tower.x, tower.z, 0.5, 6, (cell) =>
+        Math.hypot(cell.x - tower.x, cell.z - tower.z) + (ctx.loco.occupied(cell, 0.4) ? 99 : 0)) ?? tower;
+      const guard = ctx.spawn(agent, { soldier: true, position: free, fadeIn: true });
+      guard.nextDecisionAt = ctx.now() + 1.5 + index * 2.2;
+      this.cursor.set(id, Math.floor((index / GUARDS) * Math.max(1, this.route.length)));
+      const lit = torch();
+      guard.object.add(lit);
+      this.torches.set(id, lit);
+      this.guards.push(guard);
+    }
+  }
+
+  /** Dawn: the guards walk back to the tower and go off duty. */
+  end() {
+    if (!this.active) return;
+    this.active = false;
+    const { ctx } = this;
+    const tower = ctx.landmark("watchtower") ?? ctx.center;
+    this.guards.forEach((guard) => {
+      if (guard.disposed) return;
+      guard.mode = "leaving";
+      guard.leaveDeadline = ctx.now() + 40;
+      const spot = ctx.loco.freeSpot(tower, guard, 5) ?? tower;
+      const leave = () => ctx.remove(guard, { fade: 0.9 });
+      if (!ctx.loco.route(guard, spot, { speed: "walk", onArrive: leave })) leave();
+    });
+  }
+
+  update(delta: number, now: number) {
+    this.guards = this.guards.filter((guard) => {
+      if (!guard.disposed) return true;
+      const lit = this.torches.get(guard.id);
+      if (lit) {
+        lit.removeFromParent();
+        disposeObject(lit);
+        this.torches.delete(guard.id);
+      }
+      return false;
+    });
+    if (!this.guards.length) return;
+    this.guards.forEach((guard) => {
+      const lit = this.torches.get(guard.id);
+      if (lit && Math.random() < delta * 28) {
+        lit.getWorldPosition(this.flame);
+        this.flame.y += 0.32;
+        this.ctx.flames.emit({
+          position: this.flame, velocity: new THREE.Vector3(0, 0.9, 0), spread: 0.35, life: 0.5, size: 0.22, color: Math.random() < 0.5 ? 0xff9a3a : 0xffd070,
+        });
+      }
+      if (!this.active || guard.mode !== "roaming" || guard.moving || now < guard.nextDecisionAt || !this.route.length) return;
+      const next = ((this.cursor.get(guard.id) ?? 0) + 1) % this.route.length;
+      this.cursor.set(guard.id, next);
+      const stop = this.route[next];
+      const spot = this.ctx.loco.freeSpot(stop, guard, 3) ?? stop;
+      guard.nextDecisionAt = now + 2;
+      this.ctx.loco.route(guard, spot, {
+        speed: "walk",
+        onArrive: () => {
+          guard.nextDecisionAt = this.ctx.now() + 2.5 + this.ctx.random() * 3.5;
+          guard.faceTarget = { x: stop.x, z: stop.z };
+        },
+      });
+    });
+  }
+
+  dispose() {
+    this.torches.forEach((lit) => {
+      lit.removeFromParent();
+      disposeObject(lit);
+    });
+    this.torches.clear();
+  }
+}

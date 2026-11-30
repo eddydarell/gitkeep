@@ -5,6 +5,9 @@ import type { Labels } from "../fx/Labels";
 import type { Particles, Slashes } from "../fx/Particles";
 import type { NavGrid, Vec2 } from "../nav/NavGrid";
 
+export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "meow" | "chirp" | "cluck"
+  | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow";
+
 export interface SpawnOptions {
   wildlife?: WildlifeKind;
   permanent?: boolean;
@@ -47,6 +50,11 @@ export interface WorldContext {
   shake(amount: number): void;
   oneShot(actor: Actor, clip: string, speed?: number): void;
   worldHeight(x: number, z: number, fallback?: number): number;
+  /** Plays a short sound; a position makes it quieter the further it is from the camera. */
+  sound(cue: SoundCue, at?: Vec2): void;
+  /** Starts Santa's sleigh fly-by; false if one is already under way. */
+  launchSleigh(): boolean;
+  readonly sleighActive: boolean;
 }
 
 export interface Threat {

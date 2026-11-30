@@ -28,11 +28,30 @@ const models = {
   stag: "/models/spectral-stag-base.glb",
   crow: "/models/crow-base.glb",
   butterfly: "/models/butterfly-base.glb",
+  dog: "/models/farm-dog-723730.glb",
+  owl: "/models/owl-base.glb",
+  snowyOwl: "/models/snowy-owl-9e83d6.glb",
+  santa: "/models/santa-base.glb",
+} as const;
+
+export const GIFT_MODEL = "/models/gift.glb";
+
+export const CHRISTMAS_MODELS = {
+  tree: "/models/village-christmas-tree-54277a.glb",
+  sleigh: "/models/santa-s-sleigh-f1a047.glb",
+  reindeer: "/models/reindeer-base.glb",
+  snowman: "/models/snowman-18c02d.glb",
+  mailbox: "/models/letters-to-santa-mailbox-f223e5.glb",
+  cutTree: "/models/a-frame-cut-tree-7bb743.glb",
 } as const;
 
 export function assetForAgent(agent: Agent): string {
   if (agent.kind === "pet") {
     const creature = `${agent.role} ${agent.name}`.toLowerCase();
+    if (creature.includes("santa")) return models.santa;
+    if (/\bdog\b/.test(creature)) return models.dog;
+    if (creature.includes("snowy owl")) return models.snowyOwl;
+    if (/\bowl\b/.test(creature)) return models.owl;
     if (creature.includes("cat")) return models.cat;
     if (creature.includes("rat")) return models.rat;
     if (creature.includes("pigeon")) return models.pigeon;
