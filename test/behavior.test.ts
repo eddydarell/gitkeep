@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as THREE from "three";
+import { agentActivity, escapeDestination, groundDistance, visibleInVillage } from "../src/scene/Behavior.js";
+import { reconciledAgentState, stateForEvent } from "../server/privacy.js";
+import type { Agent } from "../src/types.js";
+
+test("escape targets progress away from the threat, including airborne threats", () => {
+  const actor = new THREE.Vector3(2, 0, 0);
+  const threat = new THREE.Vector3(0, 8, 0);
+  const points = [new THREE.Vector3(-4, 0, 0), new THREE.Vector3(3.5, 0, 0), new THREE.Vector3(1, 0, 5)];
+  const target = escapeDestination(actor, threat, points);
+  assert.ok(target);
+  assert.ok(groundDistance(target, threat) > groundDistance(actor, threat));
+  assert.ok(target.clone().sub(actor).dot(actor.clone().sub(threat).setY(0)) > 0);
+  assert.equal(escapeDestination(actor, threat, [points[0]]), null);
+});
+
+test("agent visuals prioritize permission and distinguish tools, skills and idle", () => {
+  const agent: Agent = { id: "a", sessionId: "a", name: "A", role: "Coder", state: "working", kind: "agent", color: "#fff" };
+  assert.equal(agentActivity(agent), "working");
+  assert.equal(agentActivity({ ...agent, toolName: "read" }), "tool");
+  assert.equal(agentActivity({ ...agent, toolName: "skill" }), "skill");
+  assert.equal(agentActivity({ ...agent, toolName: "functions.skill" }), "skill");
+  assert.equal(agentActivity({ ...agent, toolName: "skill", state: "attention" }), "permission");
+  assert.equal(agentActivity({ ...agent, state: "idle", toolName: "read" }), "idle");
+});
+
+test("OpenCode tool and skill events drive activity without ending execution", () => {
+  assert.equal(stateForEvent("session.tool.input.started"), "working");
+  assert.equal(stateForEvent("session.skill.activated"), "working");
+  assert.equal(stateForEvent("session.tool.success"), "working");
+  assert.equal(stateForEvent("session.idle"), "complete");
+});
+
+test("finished agents disappear while idle agents and villagers remain", () => {
+  const agent: Agent = { id: "a", sessionId: "a", name: "A", role: "Coder", state: "idle", kind: "agent", color: "#fff" };
+  assert.equal(visibleInVillage(agent), true);
+  assert.equal(visibleInVillage({ ...agent, state: "complete" }), false);
+  assert.equal(visibleInVillage({ ...agent, state: "complete", kind: "villager" }), true);
+  assert.equal(visibleInVillage({ ...agent, state: "working" }), true);
+  assert.equal(reconciledAgentState(false, false), "complete");
+  assert.equal(reconciledAgentState(true, false), "working");
+  assert.equal(reconciledAgentState(false, true), "attention");
+  assert.equal(reconciledAgentState(undefined, false, "working"), "working");
+  assert.equal(reconciledAgentState(undefined, false, "complete"), "complete");
+});

@@ -1,0 +1,593 @@
+import express, { type Request, type Response, type NextFunction } from "express";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
+import { isAbsolute, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { platform } from "node:os";
+import type { Agent, ChronicleEntry, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
+import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
+import { createOpenCodeSession, discoverOpenCode, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { safeEventSummary, safeToolName, stateForEvent } from "./privacy.js";
+
+const execFileAsync = promisify(execFile);
+const app = express();
+const PORT = Number(process.env.PORT ?? 4174);
+const HOST = "127.0.0.1";
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const isProduction = process.env.NODE_ENV === "production";
+const clients = new Set<Response>();
+let setup: SetupStatus = { opencode: "unknown", gh: "unknown" };
+let agents: Agent[] = [];
+let openCodeStream: Awaited<ReturnType<typeof subscribeEvents>> | null = null;
+let reconnecting = false;
+let playbackDelayMs = 0;
+let currentMode: "demo" | "live" = "demo";
+
+function isLoopback(value = "") {
+  return value === "127.0.0.1" || value === "::1" || value === "::ffff:127.0.0.1";
+}
+
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  if (!isLoopback(req.socket.remoteAddress ?? "")) return res.status(403).json({ error: "Local connections only" });
+  const host = (req.headers.host ?? "").split(":")[0].replace(/^\[|\]$/g, "");
+  if (!isLoopback(host)) return res.status(403).json({ error: "Host is not allowed" });
+  if (req.headers.origin) {
+    const origin = new URL(req.headers.origin);
+    if (!isLoopback(origin.hostname)) return res.status(403).json({ error: "Cross-origin request blocked" });
+  }
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-gitkeep-request"] !== "1") {
+    return res.status(403).json({ error: "Missing request guard" });
+  }
+  next();
+});
+app.use(express.json({ limit: "20kb" }));
+
+function broadcast(payload: unknown) {
+  const line = `data: ${JSON.stringify(payload)}\n\n`;
+  clients.forEach((client) => client.write(line));
+}
+
+async function updateAllVillages() {
+  const store = await readStore();
+  const results = await Promise.all(store.villages.map(async (village) => {
+    const listed = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 })
+      .catch(() => ({ stdout: `worktree ${village.path}\nbranch refs/heads/${village.branch}` }));
+    const requests = listed.stdout.split(/\n\n+/).map((block) => {
+      const directory = block.match(/^worktree (.+)$/m)?.[1];
+      const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? village.branch;
+      return directory ? reconcileVillage(village, directory, branch, agents) : Promise.resolve([]);
+    });
+    return (await Promise.all(requests)).flat();
+  }));
+  agents = results.flat().map((agent) => ({
+    ...agent,
+    toolName: agent.state === "working" ? agents.find((previous) => previous.sessionId === agent.sessionId)?.toolName : undefined,
+  }));
+}
+
+async function pushSnapshot() {
+  broadcast({ type: "snapshot", snapshot: await snapshot(setup, agents, currentMode, playbackDelayMs) });
+}
+
+async function handleOpenCodeEvent(input: unknown) {
+  const root = typeof input === "object" && input !== null ? input as Record<string, unknown> : {};
+  const event = root.payload && typeof root.payload === "object" ? root.payload as Record<string, unknown> : root;
+  const type = typeof event.type === "string" ? event.type : "";
+  const props = event.data && typeof event.data === "object"
+    ? event.data as Record<string, unknown>
+    : event.properties && typeof event.properties === "object"
+      ? event.properties as Record<string, unknown>
+      : {};
+  const session = props.session && typeof props.session === "object" ? props.session as Record<string, unknown> : {};
+  const sessionId = typeof props.sessionID === "string" ? props.sessionID : typeof session.id === "string" ? session.id : undefined;
+  if (!sessionId || !type) return;
+  const lookup = agents.find((agent) => agent.sessionId === sessionId);
+  const tool = type.includes("skill.activated") ? "skill"
+    : type.includes("tool.input.started") ? safeToolName(props.name)
+      : type.includes("tool.called") ? safeToolName(props.tool) ?? lookup?.toolName ?? "tool"
+        : undefined;
+  const storedVillages = (await readStore()).villages;
+  const eventLocation = typeof event.location === "object" && event.location !== null
+    ? event.location as Record<string, unknown>
+    : {};
+  const eventDirectory = typeof eventLocation.directory === "string" ? eventLocation.directory : undefined;
+  let village = storedVillages.find((item) => item.id === lookup?.villageId)
+    ?? storedVillages.find((item) => item.path === lookup?.location || item.path === eventDirectory);
+  if (!village && eventDirectory) {
+    for (const candidate of storedVillages) {
+      const result = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: candidate.path, timeout: 3000 }).catch(() => ({ stdout: "" }));
+      const directories = result.stdout.split(/\n\n+/).map((block) => block.match(/^worktree (.+)$/m)?.[1]);
+      if (directories.includes(eventDirectory)) {
+        village = candidate;
+        break;
+      }
+    }
+  }
+  if (!village) return;
+  const state = stateForEvent(type);
+  if (!state) return;
+  if (!lookup && eventDirectory) {
+    agents = [...agents, {
+      id: `session-${sessionId}`,
+      sessionId,
+      name: `Agent ${sessionId.slice(0, 6)}`,
+      role: "Coding agent",
+      state,
+      toolName: state === "working" ? tool : undefined,
+      kind: "agent",
+      color: state === "attention" ? "#c97c5c" : "#8eaa77",
+      villageId: village.id,
+      location: eventDirectory,
+      branch: village.branch,
+    }];
+  } else {
+    agents = agents.map((agent) => agent.sessionId === sessionId ? {
+      ...agent, state, toolName: state === "working" ? tool : undefined,
+      permission: state === "attention" ? agent.permission : undefined,
+    } : agent);
+  }
+  const entry: ChronicleEntry = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    sessionId,
+    agentName: lookup?.name ?? "Agent",
+    state,
+    toolName: tool,
+    villageId: village.id,
+    summary: safeEventSummary(type),
+  };
+  await addChronicle(entry);
+  if (state === "attention") await updateAllVillages();
+  const stored = await readStore();
+  if (state === "attention" && stored.notificationsEnabled && platform() === "darwin") {
+    const escapeAppleScript = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const repoName = village.name.slice(0, 60);
+    const agentName = entry.agentName.slice(0, 60);
+    const script = `display notification "Permission required" with title "Gitkeep · ${escapeAppleScript(repoName)}" subtitle "${escapeAppleScript(agentName)}"`;
+    void execFileAsync("osascript", ["-e", script], { timeout: 5000 }).catch(() => undefined);
+  }
+  broadcast({ type: "entry", entry });
+  await pushSnapshot();
+}
+
+async function connectStream() {
+  if (reconnecting || setup.opencode !== "connected") return;
+  reconnecting = true;
+  try {
+    openCodeStream = await subscribeEvents(handleOpenCodeEvent);
+    reconnecting = false;
+    await updateAllVillages();
+    await pushSnapshot();
+    openCodeStream.done.catch(async () => {
+      openCodeStream = null;
+      setup = { ...setup, opencode: "error", message: "Event stream ended; reconnecting and reconciling" };
+      broadcast({ type: "reconnecting" });
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 1200));
+      setup = await discoverOpenCode();
+      await updateAllVillages();
+      broadcast({ type: "reconnected" });
+      await connectStream();
+    });
+  } catch {
+    reconnecting = false;
+  }
+}
+
+async function checkGh(): Promise<SetupStatus["gh"]> {
+  try {
+    await execFileAsync("gh", ["auth", "status"], { timeout: 5000 });
+    return "available";
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException & { stderr?: string };
+    return err.code === "ENOENT" ? "missing" : "unauthenticated";
+  }
+}
+
+function githubRepoFromRemote(url: string): string | null {
+  const normalized = url
+    .trim()
+    .replace(/^git@github\.com:/i, "https://github.com/")
+    .replace(/^ssh:\/\/git@github\.com\//i, "https://github.com/")
+    .replace(/\.git$/i, "");
+  const match = normalized.match(/(?:https?:\/\/)?github\.com\/([^/]+\/[^/]+)$/i);
+  return match?.[1] ?? null;
+}
+
+async function gitInfo(path: string): Promise<Omit<Village, "id" | "name">> {
+  const root = resolve(path);
+  if (!isAbsolute(path)) throw new Error("Repository path must be absolute");
+  const git = async (args: string[]) => (await execFileAsync("git", args, { cwd: root, timeout: 5000, maxBuffer: 100_000 })).stdout.trim();
+  const top = await git(["rev-parse", "--show-toplevel"]);
+  const branch = await git(["branch", "--show-current"]).catch(() => "");
+  const status = await git(["status", "--porcelain"]).catch(() => "");
+  const remotes = await git(["remote", "-v"]).catch(() => "");
+  const remoteByName = new Map<string, string>();
+  for (const line of remotes.split("\n")) {
+    const match = line.match(/^(\S+)\s+(\S+)\s+\(fetch\)$/);
+    if (match) remoteByName.set(match[1], match[2]);
+  }
+  const remotesList = [...remoteByName].map(([name, url]) => ({ name, url, repository: githubRepoFromRemote(url) }));
+  const preferred = remotesList.find((item) => item.name === "origin" && item.repository)
+    ?? remotesList.find((item) => item.repository);
+  const remote = preferred?.repository ? `github.com/${preferred.repository}` : null;
+  return {
+    path: top,
+    branch: branch || "detached",
+    remote,
+    githubRemote: preferred?.name,
+    remotes: remotesList,
+    dirty: status.length > 0,
+  };
+}
+
+app.get("/api/snapshot", async (_req, res) => {
+  res.json(await snapshot(setup, agents, currentMode, playbackDelayMs));
+});
+
+app.get("/api/events", (_req, res) => {
+  res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+  res.flushHeaders();
+  res.write(`data: ${JSON.stringify({ type: "connected" })}\n\n`);
+  clients.add(res);
+  res.on("close", () => clients.delete(res));
+});
+
+app.get("/api/health", (_req, res) => res.json({ ok: true, mode: currentMode }));
+
+app.get("/api/setup", async (_req, res) => {
+  setup = { ...setup, gh: await checkGh() };
+  res.json(setup);
+});
+
+app.post("/api/opencode/start", async (_req, res) => {
+  try {
+    setup = { ...setup, ...await startOpenCode(), gh: await checkGh() };
+    currentMode = "live";
+    await updateAllVillages();
+    await connectStream();
+    await pushSnapshot();
+    res.json(setup);
+  } catch (error) {
+    res.status(503).json({ error: error instanceof Error ? error.message : "Could not start OpenCode" });
+  }
+});
+
+app.post("/api/repositories", async (req, res) => {
+  try {
+    const path = typeof req.body?.path === "string" ? req.body.path.trim() : "";
+    if (!path || !isAbsolute(path)) return res.status(400).json({ error: "Enter an absolute repository path" });
+    const info = await gitInfo(path);
+    const village: Village = {
+      id: villageIdForPath(info.path),
+      name: info.remote?.split("/").at(-1) ?? info.path.split("/").filter(Boolean).at(-1) ?? "Village",
+      ...info,
+    };
+    await updateStore((store) => {
+      const found = store.villages.find((item) => item.path === village.path);
+      if (found) Object.assign(found, village);
+      else store.villages.push(village);
+    });
+    currentMode = "live";
+    await updateAllVillages();
+    await pushSnapshot();
+    res.status(201).json(village);
+  } catch (error) {
+    const message = (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? "Git was not found or the repository path does not exist"
+      : error instanceof Error ? error.message : "Could not inspect repository";
+    res.status(400).json({ error: message });
+  }
+});
+
+app.post("/api/repositories/:id/remote", async (req, res) => {
+  const remoteName = typeof req.body?.remoteName === "string" ? req.body.remoteName : "";
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  const remote = village.remotes?.find((item) => item.name === remoteName && item.repository);
+  if (!remote?.repository) return res.status(400).json({ error: "Choose a GitHub remote for this repository" });
+  await updateStore((current) => {
+    const saved = current.villages.find((item) => item.id === village.id);
+    if (saved) {
+      saved.githubRemote = remote.name;
+      saved.remote = `github.com/${remote.repository}`;
+    }
+  });
+  await pushSnapshot();
+  res.json({ githubRemote: remote.name, repository: remote.repository });
+});
+
+function shellQuote(value: string) {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+app.post("/api/repositories/:id/open-cli", async (_req, res) => {
+  if (platform() !== "darwin") return res.status(501).json({ error: "Opening the OpenCode terminal is currently supported on macOS only" });
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === _req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  try {
+    await execFileAsync("opencode", ["--version"], { cwd: village.path, timeout: 5000 });
+    if (setup.opencode !== "connected") {
+      setup = { ...setup, ...await startOpenCode(), gh: await checkGh() };
+      currentMode = "live";
+      await connectStream();
+    }
+    const command = `opencode ${shellQuote(village.path)}`;
+    const appleScriptCommand = command.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const script = `tell application "Terminal"\nactivate\ndo script "${appleScriptCommand}"\nend tell`;
+    await execFileAsync("osascript", ["-e", script], { timeout: 8000 });
+    await updateAllVillages();
+    await pushSnapshot();
+    res.json({ opened: true, path: village.path });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    res.status(502).json({ error: detail.code === "ENOENT" ? "OpenCode CLI or macOS Terminal automation is unavailable" : detail.stderr?.trim() || "Could not open OpenCode CLI" });
+  }
+});
+
+function remoteRepository(village: Village) {
+  const selected = village.remotes?.find((remote) => remote.name === village.githubRemote);
+  return selected?.repository ?? village.remote?.replace(/^github\.com\//, "") ?? null;
+}
+
+function parseJsonOutput(output: string): unknown {
+  try { return JSON.parse(output); }
+  catch { throw new Error("GitHub CLI returned invalid JSON"); }
+}
+
+function normalizeProject(value: unknown, owner: string): GitHubProject {
+  const project = value as Record<string, unknown>;
+  return {
+    id: String(project.id ?? project.number ?? ""),
+    number: Number(project.number ?? 0),
+    title: String(project.title ?? "Untitled project"),
+    url: String(project.url ?? ""),
+    owner,
+  };
+}
+
+function normalizeProjectItem(value: unknown): GitHubProjectItem {
+  const item = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const content = (item.content && typeof item.content === "object" ? item.content : item) as Record<string, unknown>;
+  const repo = content.repository && typeof content.repository === "object"
+    ? (content.repository as Record<string, unknown>).nameWithOwner
+    : content.repository;
+  const kind = String(content.type ?? content.__typename ?? (typeof content.number === "number" ? "Issue" : "Draft"));
+  return {
+    id: String(item.id ?? content.id ?? ""),
+    title: String(content.title ?? item.title ?? "Untitled item"),
+    type: kind.toLowerCase(),
+    number: typeof content.number === "number" ? content.number : undefined,
+    repository: typeof repo === "string" ? repo : undefined,
+    url: typeof content.url === "string" ? content.url : undefined,
+    body: typeof content.body === "string" ? content.body : undefined,
+  };
+}
+
+function villageForRequest(id: string) {
+  return readStore().then((store) => store.villages.find((item) => item.id === id));
+}
+
+app.get("/api/github/:id", async (req, res) => {
+  const village = await villageForRequest(req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  const repository = remoteRepository(village);
+  if (!repository) return res.status(400).json({ error: "This village has no selected GitHub remote" });
+  try {
+    const [issueOutput, userOutput] = await Promise.all([
+      execFileAsync("gh", ["issue", "list", "--repo", repository, "--state", "open", "--limit", "100", "--json", "number,title,body,labels,state,url"], { timeout: 15000, maxBuffer: 2_000_000 }),
+      execFileAsync("gh", ["api", "user", "--jq", ".login"], { timeout: 10000 }).catch(() => null),
+    ]);
+    const rawIssues = parseJsonOutput(issueOutput.stdout);
+    const issues: GitHubIssue[] = (Array.isArray(rawIssues) ? rawIssues : []).map((raw) => {
+      const issue = raw as Record<string, unknown>;
+      const labels = Array.isArray(issue.labels) ? issue.labels.map((label) => String((label as Record<string, unknown>).name ?? "")) : [];
+      return {
+        number: Number(issue.number),
+        title: String(issue.title ?? ""),
+        body: String(issue.body ?? ""),
+        state: String(issue.state ?? "OPEN"),
+        url: String(issue.url ?? ""),
+        labels,
+      };
+    });
+    const owners = [...new Set([repository.split("/")[0], userOutput?.stdout.trim()].filter((owner): owner is string => Boolean(owner)))];
+    const projectResults = await Promise.all(owners.map(async (owner) => {
+      try {
+        const { stdout } = await execFileAsync("gh", ["project", "list", "--owner", owner, "--limit", "100", "--format", "json"], { timeout: 15000, maxBuffer: 2_000_000 });
+        const rawProjects = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
+        const projectList = Array.isArray(rawProjects) ? rawProjects : Array.isArray(rawProjects.projects) ? rawProjects.projects : [];
+        return projectList.map((item) => normalizeProject(item, owner)).filter((project) => project.number > 0);
+      } catch {
+        return [];
+      }
+    }));
+    const projects = projectResults.flat();
+    const projectError = projects.length ? undefined : "Projects could not be loaded; GitHub CLI may need the Projects permission scope.";
+    res.json({ repository, remotes: village.remotes ?? [], githubRemote: village.githubRemote, issues, projects, projectError });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    const message = detail.code === "ENOENT"
+      ? "GitHub CLI (gh) is not installed"
+      : detail.stderr?.trim() || (error instanceof Error ? error.message : "GitHub request failed");
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get("/api/github/:id/projects/:owner/:number/items", async (req, res) => {
+  const village = await villageForRequest(req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  const repository = remoteRepository(village);
+  const number = Number(req.params.number);
+  const owner = req.params.owner;
+  if (!repository || !/^[A-Za-z0-9-]+$/.test(owner) || !Number.isInteger(number) || number < 1) return res.status(400).json({ error: "Invalid repository or project" });
+  try {
+    const { stdout } = await execFileAsync("gh", [
+      "project", "item-list", String(number), "--owner", owner, "--format", "json", "--limit", "100",
+    ], { timeout: 15000, maxBuffer: 2_000_000 });
+    const raw = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
+    const items = Array.isArray(raw) ? raw : Array.isArray(raw.items) ? raw.items : [];
+    res.json({ items: items.map(normalizeProjectItem) });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    res.status(502).json({ error: detail.stderr?.trim() || "Could not load project items" });
+  }
+});
+
+app.get("/api/repositories/:id/worktrees", async (req, res) => {
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  try {
+    const { stdout } = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 });
+    const paths = stdout.split(/\n\n+/).map((block) => {
+      const path = block.match(/^worktree (.+)$/m)?.[1];
+      const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? "detached";
+      return path ? { path, branch } : null;
+    }).filter((item): item is { path: string; branch: string } => item !== null);
+    const worktrees: Worktree[] = await Promise.all(paths.map(async ({ path, branch }) => {
+      const status = await execFileAsync("git", ["status", "--porcelain"], { cwd: path, timeout: 5000 }).catch(() => ({ stdout: "" }));
+      return { path, branch, dirty: status.stdout.trim().length > 0 };
+    }));
+    res.json({ worktrees });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not list worktrees" });
+  }
+});
+
+app.post("/api/github/:id/dispatch", async (req, res) => {
+  if (req.body?.confirmed !== true) return res.status(400).json({ error: "Explicit confirmation is required" });
+  const store = await readStore();
+  const village = store.villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  const repository = remoteRepository(village);
+  const issueNumber = Number(req.body?.issueNumber);
+  const worktreePath = typeof req.body?.worktreePath === "string" ? req.body.worktreePath : "";
+  if (!repository || !Number.isInteger(issueNumber) || issueNumber < 1) return res.status(400).json({ error: "Choose a valid repository issue" });
+  if (typeof req.body?.prompt !== "string" || req.body.prompt.trim().length < 5 || req.body.prompt.length > 12000) {
+    return res.status(400).json({ error: "Enter a task prompt between 5 and 12,000 characters" });
+  }
+  try {
+    const { stdout: worktreeOutput } = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 });
+    const allowedPaths = worktreeOutput.split(/\n\n+/).map((block) => block.match(/^worktree (.+)$/m)?.[1]).filter(Boolean);
+    if (!allowedPaths.includes(worktreePath)) return res.status(400).json({ error: "Select an existing worktree for this repository" });
+    const status = await execFileAsync("git", ["status", "--porcelain"], { cwd: worktreePath, timeout: 5000 });
+    if (status.stdout.trim() && req.body?.acknowledgeDirty !== true) {
+      return res.status(409).json({ error: "This worktree has uncommitted changes; acknowledge the warning before dispatch." });
+    }
+    const { stdout: issueOutput } = await execFileAsync("gh", [
+      "issue", "view", String(issueNumber), "--repo", repository, "--json", "number,title,body,state,url",
+    ], { timeout: 15000, maxBuffer: 1_000_000 });
+    const issue = parseJsonOutput(issueOutput) as Record<string, unknown>;
+    if (String(issue.state).toUpperCase() !== "OPEN") return res.status(400).json({ error: "Only open repository issues can be dispatched" });
+    const session = await createOpenCodeSession(worktreePath, `GitHub #${issueNumber}: ${String(issue.title ?? "").slice(0, 120)}`);
+    const finalPrompt = [
+      req.body.prompt.trim(),
+      "",
+      `GitHub issue #${issueNumber}: ${String(issue.title ?? "")}`,
+      String(issue.url ?? ""),
+      "",
+      String(issue.body ?? ""),
+    ].join("\n");
+    void promptOpenCodeSession(session.id, finalPrompt)
+      .then(async () => {
+        await updateAllVillages();
+        await pushSnapshot();
+      })
+      .catch(() => {
+        broadcast({ type: "dispatch.error", message: "OpenCode could not start the quest prompt." });
+      });
+    await updateAllVillages();
+    await pushSnapshot();
+    res.status(202).json({ sessionId: session.id, issueNumber, worktreePath });
+  } catch (error) {
+    res.status(502).json({ error: error instanceof Error ? error.message : "Could not dispatch this issue" });
+  }
+});
+
+app.post("/api/permissions/:requestId/reply", async (req, res) => {
+  const sessionID = typeof req.body?.sessionId === "string" ? req.body.sessionId : "";
+  const decision = req.body?.decision;
+  if (!sessionID || !["once", "always", "reject"].includes(decision)) {
+    return res.status(400).json({ error: "Invalid permission response" });
+  }
+  if (decision === "always" && req.body?.confirmAlways !== true) {
+    return res.status(400).json({ error: "Confirm the persistent permission change separately" });
+  }
+  try {
+    await replyToPermission(sessionID, req.params.requestId, decision);
+    await updateAllVillages();
+    await pushSnapshot();
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : "Could not respond to permission request" });
+  }
+});
+
+app.delete("/api/repositories/:id", async (req, res) => {
+  await updateStore((store) => { store.villages = store.villages.filter((village) => village.id !== req.params.id); });
+  await updateAllVillages();
+  await pushSnapshot();
+  res.status(204).end();
+});
+
+app.post("/api/demo", async (_req, res) => {
+  currentMode = "demo";
+  agents = [];
+  await pushSnapshot();
+  res.json({ mode: currentMode });
+});
+
+app.post("/api/playback", (req, res) => {
+  const speed = Number(req.body?.speed);
+  if (![0.5, 1, 2, 4].includes(speed)) return res.status(400).json({ error: "Unsupported playback speed" });
+  playbackDelayMs = 0;
+  res.json({ speed });
+});
+
+app.post("/api/notifications", async (req, res) => {
+  if (platform() !== "darwin") return res.status(501).json({ error: "Native notifications are currently supported on macOS only" });
+  if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled must be a boolean" });
+  await updateStore((store) => { store.notificationsEnabled = req.body.enabled; });
+  setup = { ...setup, notificationsEnabled: req.body.enabled };
+  await pushSnapshot();
+  res.json({ enabled: req.body.enabled });
+});
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  res.status(500).json({ error: error instanceof Error ? error.message : "Internal server error" });
+});
+
+async function start() {
+  setup = await discoverOpenCode();
+  setup = { ...setup, gh: await checkGh() };
+  const store = await readStore();
+  setup = { ...setup, notificationsEnabled: store.notificationsEnabled };
+  if (store.villages.length) currentMode = "live";
+  if (setup.opencode === "connected") {
+    await updateAllVillages();
+    await connectStream();
+  }
+  if (isProduction) {
+    const webRoot = join(__dirname, "../dist");
+    app.use(express.static(webRoot));
+    app.get("*", async (_req, res) => res.sendFile(join(webRoot, "index.html")));
+  }
+  app.listen(PORT, HOST, () => console.log(`Gitkeep bridge listening on http://${HOST}:${PORT}`));
+  const reconcileTimer = setInterval(async () => {
+    await updateAllVillages();
+    await pushSnapshot();
+  }, 30_000);
+  process.on("SIGINT", () => {
+    clearInterval(reconcileTimer);
+    openCodeStream?.close();
+    process.exit(0);
+  });
+}
+
+void start();
