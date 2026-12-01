@@ -55,6 +55,7 @@ export interface Unlock {
   id: string;
   label: string;
   /**
+   * building: raised on a new plot of land (the map grows for it); when the map cannot grow it becomes banners and flowers.
    * building / decoration: `node` is a piece of the medieval village kit to clone (or `procedural` names a built-in
    * shape), `near` the landmark to place it by, `count` how many. villagers: `count` more residents. defender:
    * `strength` (fractional bonus) and/or `guards` (extra soldiers answering a raid).
@@ -68,31 +69,53 @@ export const UNLOCKS: readonly Unlock[] = [
   { level: 4, kind: "decoration", id: "flower-beds", label: "Flower beds bloom", params: { node: "flower-planter", near: "tavern", count: 2 } },
   { level: 5, kind: "defender", id: "guard-drill-1", label: "Guards drill: +5% strength", params: { strength: 0.05 } },
   { level: 6, kind: "decoration", id: "banners", label: "Banners fly over the square", params: { procedural: "banner", near: "gate", count: 2 } },
-  { level: 7, kind: "building", id: "cottage-guest", label: "A guest cottage", params: { node: "cottage-small", near: "chapel", count: 1 } },
+  { level: 7, kind: "building", id: "cottage-guest", label: "A guest cottage on newly cleared land", params: { node: "cottage-small", near: "chapel", count: 1 } },
   { level: 8, kind: "villagers", id: "villager-2", label: "Another villager moves in", params: { count: 1 } },
   { level: 9, kind: "decoration", id: "haystacks", label: "Haystacks in the lane", params: { node: "haystack", near: "windmill", count: 2 } },
   { level: 10, kind: "defender", id: "legionnaire-1", label: "A legionnaire joins the guards", params: { guards: 1, unit: "legionnaire" } },
   { level: 11, kind: "decoration", id: "barrels", label: "Barrels by the tavern", params: { node: "barrel", near: "tavern", count: 3 } },
-  { level: 12, kind: "building", id: "market-stall-2", label: "A second market stall", params: { node: "market-stall", near: "gate", count: 1 } },
+  { level: 12, kind: "building", id: "market-stall-2", label: "A second market stall on new ground", params: { node: "market-stall", near: "gate", count: 1 } },
   { level: 13, kind: "villagers", id: "villager-3", label: "A family settles in", params: { count: 2 } },
   { level: 14, kind: "defender", id: "guard-drill-2", label: "Guards drill: +10% strength", params: { strength: 0.1 } },
   { level: 15, kind: "decoration", id: "garden", label: "A kitchen garden", params: { node: "flower-planter", near: "cottage-small", count: 3 } },
-  { level: 16, kind: "building", id: "cottage-baker", label: "A baker's cottage", params: { node: "cottage-small", near: "market-stall", count: 1 } },
+  { level: 16, kind: "building", id: "cottage-baker", label: "A baker's cottage on new ground", params: { node: "cottage-small", near: "market-stall", count: 1 } },
   { level: 17, kind: "decoration", id: "fence-line", label: "Fences around the green", params: { node: "fence-wood", near: "windmill", count: 3 } },
   { level: 18, kind: "defender", id: "legionnaire-2", label: "A second legionnaire", params: { guards: 1, unit: "legionnaire" } },
   { level: 19, kind: "villagers", id: "villager-4", label: "Travelling merchants settle", params: { count: 1 } },
-  { level: 20, kind: "building", id: "watch-annex", label: "A guard house by the tower", params: { node: "cottage-small", near: "watchtower", count: 1 } },
+  { level: 20, kind: "building", id: "watch-annex", label: "A guard house on land beyond the tower", params: { node: "cottage-small", near: "watchtower", count: 1 } },
   { level: 21, kind: "decoration", id: "carts", label: "Wheelbarrows and crates", params: { node: "wheelbarrow", near: "blacksmith", count: 2 } },
   { level: 22, kind: "defender", id: "guard-drill-3", label: "Guards drill: +15% strength", params: { strength: 0.15 } },
   { level: 23, kind: "decoration", id: "banners-2", label: "More banners", params: { procedural: "banner", near: "tavern", count: 3 } },
   { level: 24, kind: "villagers", id: "villager-5", label: "The village grows", params: { count: 2 } },
   { level: 25, kind: "defender", id: "legionnaire-3", label: "A legionnaire squad forms", params: { guards: 2, unit: "legionnaire" } },
-  { level: 26, kind: "building", id: "house-manor", label: "A manor house", params: { node: "house-two-story", near: "windmill", count: 1 } },
+  { level: 26, kind: "building", id: "house-manor", label: "A manor house on new estate land", params: { node: "house-two-story", near: "windmill", count: 1 } },
   { level: 27, kind: "decoration", id: "lamp-posts-2", label: "More lamp posts", params: { node: "lamp-post", near: "chapel", count: 3 } },
   { level: 28, kind: "defender", id: "guard-drill-4", label: "Guards drill: +20% strength", params: { strength: 0.2 } },
   { level: 29, kind: "villagers", id: "villager-6", label: "A bustling market town", params: { count: 2 } },
   { level: 30, kind: "decoration", id: "grand-banner", label: "The realm's grand standard", params: { procedural: "banner", near: "well", count: 1, grand: true } },
 ];
+
+/** A building needs fresh land; this is how many the table asks for. */
+export function buildingCount(): number {
+  return UNLOCKS.filter(needsLand).length;
+}
+
+/** Buildings are only raised on newly added land, so the village never gets crammed. */
+export function needsLand(unlock: Unlock): boolean {
+  return unlock.kind === "building";
+}
+
+/**
+ * What a building unlock turns into when the map cannot be enlarged for it: no building, but banners and a decoration
+ * near the same landmark, so the reward is still visible without crowding the village.
+ */
+export function landFallback(unlock: Unlock): Unlock[] {
+  const near = String(unlock.params.near ?? "");
+  return [
+    { level: unlock.level, kind: "decoration", id: `${unlock.id}:banners`, label: `Banners in place of ${unlock.label.toLowerCase()}`, params: { procedural: "banner", near, count: 2 } },
+    { level: unlock.level, kind: "decoration", id: `${unlock.id}:flowers`, label: `Flower beds in place of ${unlock.label.toLowerCase()}`, params: { node: "flower-planter", near, count: 2 } },
+  ];
+}
 
 export function unlocksAt(level: number): Unlock[] {
   return UNLOCKS.filter((unlock) => unlock.level === level);

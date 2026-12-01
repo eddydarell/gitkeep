@@ -37,6 +37,8 @@ import { applyGreetingPose, beginGreeting, canGreet, updateGreeting } from "./wo
 import { habitatFor, interestFor } from "./world/habitat";
 import { Priest } from "./world/Priest";
 import { Progression } from "./world/Progression";
+import { NO_EXPANSION, planExpansion, TerrainExpansion } from "./world/TerrainExpansion";
+import { buildingCount } from "../progression";
 import { TrophyHall, type HallTrophy } from "./world/TrophyHall";
 import { setSceneEventSink, emitSceneEvent } from "./world/progressState";
 import type { SceneEventKind } from "../statsTypes";
@@ -207,7 +209,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   sun.position.set(-14, 24, 12);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 70 });
+  Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 1, far: 80 });
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.04;
   scene.add(sun);
@@ -297,6 +299,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let currentMode: "overview" | "follow" = "overview";
   let pendingAgents: Agent[] | null = null;
   let progression: Progression | null = null;
+  let terrain: TerrainExpansion | null = null;
   let trophyHall: TrophyHall | null = null;
   let pendingLevel = 1;
   let pendingTrophies: HallTrophy[] = [];
@@ -1289,7 +1292,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
 
     sourceCounts = { ground: source.ground.length / 9, paths: source.paths.length / 9, obstacles: source.obstacles.length / 9, water: source.water.length / 9 };
-    nav = NavGrid.build(source);
+    // Buildings are raised on new land, so find where the map can grow and make the grid big enough to hold it.
+    const plan = villageRoot ? planExpansion(villageRoot, NavGrid.build(source), buildingCount()) : NO_EXPANSION;
+    const buildNav = () => NavGrid.build(source, plan.reserve ? { reserve: plan.reserve } : {});
+    nav = buildNav();
     const well = navigation?.landmarks.get("well") ?? new THREE.Vector3(4, 0, 1);
     const hallPoint = navigation?.landmarks.get("house-two-story") ?? new THREE.Vector3(-4, 0, -8);
     const toHall = new THREE.Vector3(hallPoint.x - well.x, 0, hallPoint.z - well.z).normalize();
@@ -1300,7 +1306,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     questBoard.rotation.y = Math.atan2(camera.position.x - boardSpot.x, camera.position.z - boardSpot.z);
     questBoard.visible = true;
     source = { ...source, obstacles: concat(source.obstacles, boxTriangles(boardSpot.x, boardSpot.z, 1.0, 0.8, boardGround, boardGround + 2)) };
-    nav = NavGrid.build(source);
+    nav = buildNav();
     const sideways = new THREE.Vector3(-toHall.z, 0, toHall.x);
     const willowWanted = { x: boardSpot.x + sideways.x * 3.4, z: boardSpot.z + sideways.z * 3.4 };
     const willowSpot = nav.nearestWalkable(willowWanted.x, willowWanted.z, 1.2, 8, true)
@@ -1311,7 +1317,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       willow.rotation.y = random() * Math.PI * 2;
       willow.visible = true;
       source = { ...source, obstacles: concat(source.obstacles, boxTriangles(willowSpot.x, willowSpot.z, 0.7, 0.7, willowGround, willowGround + 3)) };
-      nav = NavGrid.build(source);
+      nav = buildNav();
     }
 
     bounds = { minX: nav.minX + 1, maxX: nav.maxX - 1, minZ: nav.minZ + 1, maxZ: nav.maxZ - 1 };
@@ -1361,7 +1367,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     ctx.addUpdater(new Rainbow(ctx));
     ctx.addUpdater(new Campfire(ctx));
     ctx.addUpdater(new Priest(ctx));
-    progression = new Progression(ctx, { root: villageRoot });
+    terrain = new TerrainExpansion(nav, plan, () => { rimCache = nav.rimCells(0.4); });
+    progression = new Progression(ctx, { root: villageRoot, terrain });
     ctx.addUpdater(progression);
     progression.setLevel(pendingLevel);
     trophyHall = new TrophyHall(ctx, () => callbacks.onSelect("trophy-hall"));

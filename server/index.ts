@@ -49,7 +49,8 @@ app.use((req, res, next) => {
   if (!isLoopback(host)) return res.status(403).json({ error: "Host is not allowed" });
   if (req.headers.origin) {
     const origin = new URL(req.headers.origin);
-    if (!isLoopback(origin.hostname)) return res.status(403).json({ error: "Cross-origin request blocked" });
+    const originHost = origin.hostname.replace(/^\[|\]$/g, "");
+    if (originHost !== "localhost" && !isLoopback(originHost)) return res.status(403).json({ error: "Cross-origin request blocked" });
   }
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-gitkeep-request"] !== "1") {
     return res.status(403).json({ error: "Missing request guard" });

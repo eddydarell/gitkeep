@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
 import type { Agent } from "../../types";
-import { effectsAt, unlocksUpTo, type Unlock } from "../../progression";
+import { effectsAt, landFallback, needsLand, unlocksUpTo, type Unlock } from "../../progression";
 import type { Actor } from "../actors/Actor";
 import { disposeObject } from "../agents/poses";
 import { solidBoxTriangles } from "../nav/extract";
 import { setExtraBlockers } from "../nav/extraBlockers";
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
+import type { LandPlot, TerrainExpansion } from "./TerrainExpansion";
 import { progressState } from "./progressState";
 
 const RESIDENT_NAMES = ["Hobb", "Wynn", "Tamsin", "Bram", "Isolde", "Corwin", "Maud", "Piers", "Sibyl", "Garrick", "Edda", "Osric"];
@@ -17,12 +18,16 @@ const BANNER_COLORS = [0x8c2f2f, 0x2f4f8c, 0xc79a2a, 0x3d7a4a];
 interface Applied {
   objects: THREE.Object3D[];
   actors: Actor[];
-  blocker: boolean;
+  blockers: string[];
+  /** Holds a plot of new land that is given back when the unlock goes away. */
+  land: boolean;
 }
 
 export interface ProgressionDeps {
   /** The loaded village kit; its named pieces (cottage-small, lamp-post, …) are cloned for unlocks. */
   root: THREE.Object3D | null;
+  /** Source of new land; buildings are only raised on it, and become banners and flowers when it is null or full. */
+  terrain?: TerrainExpansion | null;
 }
 
 /** Spawns the decorations, buildings and residents a realm's level has unlocked, and sets the defender modifiers. */
@@ -55,10 +60,24 @@ export class Progression {
   }
 
   private apply(unlock: Unlock) {
-    const entry: Applied = { objects: [], actors: [], blocker: false };
+    const entry: Applied = { objects: [], actors: [], blockers: [], land: false };
     this.applied.set(unlock.id, entry);
     if (unlock.kind === "villagers") this.addVillagers(entry, Number(unlock.params.count ?? 1));
+    else if (needsLand(unlock)) this.raiseOnNewLand(unlock, entry);
     else if (unlock.kind === "building" || unlock.kind === "decoration") this.addProps(unlock, entry);
+  }
+
+  /** Enlarges the map for a building; with no room to grow, rewards the player with banners and flowers instead. */
+  private raiseOnNewLand(unlock: Unlock, entry: Applied) {
+    const terrain = this.deps.terrain;
+    const plot = terrain?.claim(unlock.id) ?? null;
+    if (plot) {
+      entry.land = true;
+      if (this.addProps(unlock, entry, plot) > 0) return;
+      terrain?.release(unlock.id);
+      entry.land = false;
+    }
+    landFallback(unlock).forEach((piece) => this.addProps(piece, entry));
   }
 
   private remove(id: string) {
@@ -74,7 +93,8 @@ export class Progression {
       }
     });
     entry.actors.forEach((actor) => { if (!actor.disposed) this.ctx.remove(actor, { fade: 0.6 }); });
-    if (entry.blocker) setExtraBlockers(this.ctx.nav, `progress:${id}`, null);
+    entry.blockers.forEach((owner) => setExtraBlockers(this.ctx.nav, owner, null));
+    if (entry.land) this.deps.terrain?.release(id);
   }
 
   private addVillagers(entry: Applied, count: number) {
@@ -97,13 +117,15 @@ export class Progression {
     return this.deps.root?.getObjectByName(name) ?? null;
   }
 
-  private addProps(unlock: Unlock, entry: Applied) {
+  /** Returns how many pieces were placed. On a `plot` they stand on the new land, facing the village. */
+  private addProps(unlock: Unlock, entry: Applied, plot?: LandPlot): number {
     const { ctx } = this;
     const count = Number(unlock.params.count ?? 1);
-    const anchor: Vec2 = ctx.landmark(String(unlock.params.near ?? "")) ?? ctx.center;
+    const anchor: Vec2 = plot ? plot.anchor : ctx.landmark(String(unlock.params.near ?? "")) ?? ctx.center;
+    let placed = 0;
     const nodeName = unlock.params.node ? String(unlock.params.node) : "";
     const source = nodeName ? this.findNode(nodeName) : null;
-    if (nodeName && !source) return;
+    if (nodeName && !source) return 0;
     const grand = Boolean(unlock.params.grand);
     const triangles: Float32Array[] = [];
     for (let index = 0; index < count; index += 1) {
@@ -111,13 +133,14 @@ export class Progression {
       const box = new THREE.Box3().setFromObject(object);
       const size = box.getSize(new THREE.Vector3());
       const radius = Math.max(0.25, Math.min(2.4, Math.max(size.x, size.z) / 2));
-      const farther = 2.5 + radius + index * 1.1;
+      const farther = plot ? index * 1.6 : 2.5 + radius + index * 1.1;
       let spot: Vec2 | null = null;
       for (const factor of [0.9, 0.6, 0.35]) {
         spot = ctx.nav.bestCellNear(anchor.x, anchor.z, radius * factor, farther + 5, (point) => {
           const cell = ctx.nav.index(point.x, point.z);
           if (cell >= 0 && ctx.nav.pathMask[cell]) return Infinity;
           if (Math.hypot(point.x - ctx.center.x, point.z - ctx.center.z) < 2.5) return Infinity;
+          if (plot && (point.x - anchor.x) * plot.outward.x + (point.z - anchor.z) * plot.outward.z < -1) return Infinity;
           return Math.abs(Math.hypot(point.x - anchor.x, point.z - anchor.z) - farther) + ctx.random() * 0.6;
         });
         if (spot) break;
@@ -133,14 +156,17 @@ export class Progression {
       object.position.x -= (box.min.x + box.max.x) / 2;
       object.position.z -= (box.min.z + box.max.z) / 2;
       holder.position.set(spot.x, ground, spot.z);
-      holder.rotation.y = Math.atan2(anchor.x - spot.x, anchor.z - spot.z) + (source ? 0 : ctx.random() * 0.6);
+      const face = plot ? ctx.center : anchor;
+      holder.rotation.y = Math.atan2(face.x - spot.x, face.z - spot.z) + (source ? 0 : ctx.random() * 0.6);
       ctx.scene.add(holder);
       entry.objects.push(holder);
       if (!source) this.banners.push(holder);
       triangles.push(solidBoxTriangles(spot.x, spot.z, radius * 1.6, radius * 1.6, ground, ground + Math.max(size.y, 0.5)));
-      entry.blocker = true;
+      placed += 1;
+      if (!entry.blockers.includes(`progress:${unlock.id}`)) entry.blockers.push(`progress:${unlock.id}`);
       setExtraBlockers(ctx.nav, `progress:${unlock.id}`, concat(triangles));
     }
+    return placed;
   }
 
   private cloneNode(source: THREE.Object3D): THREE.Object3D {

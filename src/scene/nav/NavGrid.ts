@@ -19,6 +19,8 @@ export interface NavOptions {
   headroom?: number;
   /** Clearance that defines the main walkable region for person-sized actors. */
   mainClearance?: number;
+  /** Extra world rectangle the grid must cover even though it has no ground yet (land that is added later). */
+  reserve?: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
 export interface Vec2 {
@@ -58,6 +60,9 @@ export class NavGrid {
   private heapItems: Int32Array;
   private heapSize = 0;
   private source: NavSource | null = null;
+  private baseGround: Float32Array | null = null;
+  private extraBlockers: Float32Array | null = null;
+  private readonly terrain = new Map<string, Float32Array>();
   private settings = { stepHeight: 0.3, headroom: 1.7, mainClearance: 0.45 };
 
   private constructor(minX: number, minZ: number, width: number, height: number, cell: number) {
@@ -105,6 +110,13 @@ export class NavGrid {
     };
     scanBounds(source.ground);
     scanBounds(source.paths);
+    const reserve = options.reserve;
+    if (reserve && Number.isFinite(minX)) {
+      minX = Math.min(minX, reserve.minX);
+      minZ = Math.min(minZ, reserve.minZ);
+      maxX = Math.max(maxX, reserve.maxX);
+      maxZ = Math.max(maxZ, reserve.maxZ);
+    }
     if (!Number.isFinite(minX)) {
       const empty = new NavGrid(0, 0, 1, 1, cell);
       return empty;
@@ -126,6 +138,7 @@ export class NavGrid {
     grid.computeClearance();
     grid.computeRegions(mainClearance);
     grid.source = source;
+    grid.baseGround = grid.ground.slice();
     grid.settings = { stepHeight, headroom, mainClearance };
     return grid;
   }
@@ -134,6 +147,7 @@ export class NavGrid {
   reblock(extra: Float32Array | null) {
     const source = this.source;
     if (!source) return;
+    this.extraBlockers = extra;
     const { stepHeight, headroom, mainClearance } = this.settings;
     for (let index = 0; index < this.blocked.length; index += 1) this.blocked[index] = Number.isNaN(this.ground[index]) ? 1 : 0;
     this.rasterBlockers(source.water, null, 0, 0);
@@ -144,6 +158,21 @@ export class NavGrid {
     this.regionSmall.fill(0);
     this.computeRegions(mainClearance);
     this.cellLists.clear();
+  }
+
+  /**
+   * Adds (or, with null, removes) land for one owner: ground triangles that were not part of the map when it was built.
+   * The grid must have been built with a `reserve` covering them. Blocking, clearance and regions are recomputed.
+   */
+  setTerrain(owner: string, triangles: Float32Array | null) {
+    const base = this.baseGround;
+    if (!base) return;
+    if (triangles && triangles.length) this.terrain.set(owner, triangles);
+    else this.terrain.delete(owner);
+    this.ground.set(base);
+    for (const part of this.terrain.values()) this.rasterGround(part, -0.2, false);
+    this.fillGroundHoles();
+    this.reblock(this.extraBlockers);
   }
 
   index(x: number, z: number): number {

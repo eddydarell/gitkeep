@@ -1,5 +1,6 @@
 import type { Agent } from "../types";
-import { resolveModel } from "./unitOverrides";
+import { catalogEntry } from "./unitCatalog";
+import { getOverrides, resolveModel } from "./unitOverrides";
 
 export const VILLAGE_KIT = "/models/kit-medieval-village-kit-ca0b43.glb";
 
@@ -100,8 +101,36 @@ export function assetForAgent(agent: Agent): string {
   }
   if (agent.kind === "villager" && agent.role === "Choral star girl") return models.starGirl;
   if (agent.kind === "villager") return resolveModel(villagerSlot(agent));
-  return resolveModel(agentSlot(agent));
+  const slot = agentSlot(agent);
+  if (slot === "agent.other" && !getOverrides()[slot]) return catalogEntry(otherAgentModel(agent.role))!.file;
+  return resolveModel(slot);
 }
+
+/** Humanoids handed out to named agents that are not Build or Plan, so each name looks different. */
+export const OTHER_AGENT_MODELS = ["dryad", "elfMage", "priest", "basket", "bard"] as const;
+const otherAssigned = new Map<string, string>();
+
+/** A stable model per agent name: its hash picks one, and names already seen keep theirs, so two names rarely share. */
+export function otherAgentModel(role: string): string {
+  const key = role.trim().toLowerCase();
+  const known = otherAssigned.get(key);
+  if (known) return known;
+  let hash = 0;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const taken = new Set(otherAssigned.values());
+  let chosen: string = OTHER_AGENT_MODELS[hash % OTHER_AGENT_MODELS.length];
+  for (let step = 0; step < OTHER_AGENT_MODELS.length; step += 1) {
+    const candidate = OTHER_AGENT_MODELS[(hash + step) % OTHER_AGENT_MODELS.length];
+    if (!taken.has(candidate)) {
+      chosen = candidate;
+      break;
+    }
+  }
+  otherAssigned.set(key, chosen);
+  return chosen;
+}
+
+const PLACEHOLDER_ROLES = new Set(["", "coding agent", "agent"]);
 
 export function villagerSlot(agent: Agent): string {
   const role = `${agent.role} ${agent.name}`.toLowerCase();
@@ -118,6 +147,9 @@ export function villagerSlot(agent: Agent): string {
 
 export function agentSlot(agent: Agent): string {
   if (agent.parentSessionId) return "agent.subagent";
+  const type = agent.role.trim().toLowerCase();
+  if (/^(build|builder)$/.test(type)) return "agent.build";
+  if (/^(plan|planner|planning)$/.test(type)) return "agent.plan";
   const role = `${agent.role} ${agent.name}`.toLowerCase();
   if (role.includes("orchestrat") || role.includes("archmage") || role.includes("king")) return "agent.orchestrator";
   if (role.includes("main") || role.includes("wizard") || role.includes("mage")) return "agent.mage";
@@ -125,5 +157,5 @@ export function agentSlot(agent: Agent): string {
   if (role.includes("doc") || role.includes("research") || role.includes("scribe")) return "agent.docs";
   if (role.includes("feature") || role.includes("code") || role.includes("blacksmith")) return "agent.code";
   if (role.includes("ranger")) return "agent.ranger";
-  return "agent.default";
+  return PLACEHOLDER_ROLES.has(type) ? "agent.default" : "agent.other";
 }

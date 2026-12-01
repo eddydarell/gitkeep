@@ -55,3 +55,14 @@ test("assetForAgent keeps the built-in mapping without overrides", () => {
   assert.equal(assetForAgent(agent({ kind: "villager", role: "Baker" })), "/models/older-woman-with-a-basket-base.glb");
   assert.equal(assetForAgent(agent({ kind: "villager", role: "?" })), "/models/farmer-base.glb");
 });
+
+test("Build, Plan and other named agents each get their own model", () => {
+  const build = assetForAgent(agent({ role: "build" }));
+  const plan = assetForAgent(agent({ role: "Plan" }));
+  const docsy = assetForAgent(agent({ role: "release-captain" }));
+  const other = assetForAgent(agent({ role: "migration-bot" }));
+  assert.equal(new Set([build, plan, docsy, other]).size, 4);
+  assert.equal(assetForAgent(agent({ role: "release-captain" })), docsy, "a name keeps its model");
+  assert.notEqual(assetForAgent(agent({ role: "Coding agent" })), build);
+  for (const file of [build, plan, docsy, other]) assert.ok(existsSync(publicFile(file)));
+});
