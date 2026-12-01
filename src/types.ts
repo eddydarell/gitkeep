@@ -47,8 +47,28 @@ export interface Village {
   demo?: boolean;
 }
 
+export type HarnessId = "opencode" | "claude" | "codex" | "copilot-cli" | "copilot-vscode";
+
+export interface HarnessCapabilities {
+  /** Permission requests can be answered from Gitkeep. */
+  permissions: boolean;
+  /** Quests can be dispatched to this harness. */
+  dispatch: boolean;
+}
+
+export interface HarnessInfo {
+  id: HarnessId;
+  label: string;
+  found: boolean;
+  enabled: boolean;
+  capabilities: HarnessCapabilities;
+  detail?: string;
+}
+
 export interface Agent {
   id: string;
+  /** Which coding-agent harness this session belongs to; absent means OpenCode. */
+  harness?: HarnessId;
   name: string;
   role: string;
   state: AgentState;
@@ -113,6 +133,7 @@ export interface SetupStatus {
   gh: "available" | "unauthenticated" | "missing" | "unknown";
   notificationsEnabled?: boolean;
   message?: string;
+  harnesses?: HarnessInfo[];
 }
 
 export interface Snapshot {
@@ -122,6 +143,7 @@ export interface Snapshot {
   agents: Agent[];
   chronicle: ChronicleEntry[];
   usage?: UsageSummary;
+  harnesses?: HarnessInfo[];
   playbackDelayMs: number;
 }
 

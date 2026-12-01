@@ -16,5 +16,5 @@ test("synthesised cues have no recordings", () => {
 
 test("only the bell is heard during an attack", () => {
   assert.equal(shouldPlayDuringAttack("bell"), true);
-  (["ribbit", "quack", "lute", "firework"] as SoundCue[]).forEach((cue) => assert.equal(shouldPlayDuringAttack(cue), false, cue));
+  (["ribbit", "quack", "lute"] as SoundCue[]).forEach((cue) => assert.equal(shouldPlayDuringAttack(cue), false, cue));
 });

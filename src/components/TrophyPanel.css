@@ -1,0 +1,44 @@
+.trophy-modal { width: min(860px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--glass-solid); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--fg); overflow: hidden; }
+.trophy-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.trophy-body { overflow: auto; padding: 14px 16px 18px; display: grid; gap: 16px; }
+.realm-progress { background: var(--accent-soft); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; }
+.realm-level { display: flex; align-items: center; gap: 12px; }
+.realm-level small { display: block; color: var(--muted); }
+.level-chip { display: inline-flex; align-items: center; font: 600 10px var(--font-mono); letter-spacing: 0.04em; padding: 2px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); margin-right: 6px; white-space: nowrap; }
+.level-chip.big { font-size: 15px; padding: 6px 12px; margin: 0; }
+.progress-track { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.progress-track.small { height: 5px; margin: 5px 0 3px; }
+.progress-track > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), #f0d28a); border-radius: inherit; transition: width 0.4s ease; }
+.unlock-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.unlock-columns h4 { margin: 0 0 6px; font: 600 10px var(--font-mono); letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.unlock-columns ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.muted { color: var(--muted); font-size: 12px; margin: 0; }
+.trophy-group h3 { margin: 0 0 8px; font: 600 11px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.trophy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+.trophy-card { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.trophy-card.locked { opacity: 0.62; }
+.trophy-text { display: grid; min-width: 0; }
+.trophy-text small { color: var(--muted); font-size: 11px; }
+.trophy-count { font-family: var(--font-mono); }
+.tier-badge { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #1c1810; background: var(--border); }
+.tier-badge.tier-bronze, .dot.tier-bronze.on { background: #cd7f32; }
+.tier-badge.tier-silver, .dot.tier-silver.on { background: #c4ccd4; }
+.tier-badge.tier-gold, .dot.tier-gold.on { background: #ffc83d; }
+.tier-badge.tier-platinum, .dot.tier-platinum.on { background: #bfeaff; box-shadow: 0 0 8px #7fd0ff; }
+.tier-badge.tier-none { color: var(--dim); }
+.tier-dots { display: grid; gap: 3px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); display: block; }
+.level-pill { display: inline-flex; }
+.celebration-stack { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; pointer-events: none; }
+.celebration { position: relative; pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--glass-solid); border: 1px solid var(--accent); box-shadow: var(--shadow), 0 0 24px var(--accent-soft); color: var(--fg); animation: celebration-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); overflow: visible; }
+.celebration small { display: block; color: var(--muted); }
+.celebration button { background: none; border: 0; color: var(--muted); cursor: pointer; }
+.celebration.tier-gold svg { color: #ffc83d; }
+.celebration.tier-platinum svg { color: #8fd8ff; }
+.celebration.level svg { color: var(--accent); }
+.confetti { position: absolute; inset: 0; pointer-events: none; }
+.confetti i { position: absolute; left: 50%; top: 50%; width: 5px; height: 8px; border-radius: 1px; background: hsl(calc(var(--i) * 36), 80%, 60%); animation: confetti-burst 1.1s ease-out forwards; transform: translate(-50%, -50%) rotate(calc(var(--i) * 36deg)); }
+@keyframes celebration-in { from { opacity: 0; transform: translateY(-14px) scale(0.92); } to { opacity: 1; transform: none; } }
+@keyframes confetti-burst { to { opacity: 0; transform: translate(-50%, -50%) rotate(calc(var(--i) * 36deg)) translateY(-52px); } }
+@media (prefers-reduced-motion: reduce) { .celebration, .confetti i { animation: none; } .confetti { display: none; } }
+@media (max-width: 620px) { .unlock-columns { grid-template-columns: 1fr; } }

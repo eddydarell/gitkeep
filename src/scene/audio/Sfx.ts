@@ -48,15 +48,15 @@ export const CUES: Record<SoundCue, CueSpec> = {
   colossus: { files: ["dragon_roar.mp3"], interval: 5, rate: 0.55, maxSeconds: 5 },
   thunder: { files: [], interval: 1.5 },
   bell: { files: [], interval: 2 },
-  firework: { files: [], interval: 0.2 },
   ribbit: { files: [], interval: 2 },
   quack: { files: [], interval: 2 },
   lute: { files: [], interval: 0.15 },
+  girlChuckle: { files: ["girl_chuckle.mp3"], interval: 3, maxSeconds: 3 },
 };
 
 const CRICKETS = "crockets.mp3";
 
-export const SYNTH_CUES: ReadonlySet<SoundCue> = new Set<SoundCue>(["thunder", "bell", "firework", "ribbit", "quack", "lute"]);
+export const SYNTH_CUES: ReadonlySet<SoundCue> = new Set<SoundCue>(["thunder", "bell", "ribbit", "quack", "lute"]);
 
 const PENTATONIC = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.25, 739.99, 880];
 
@@ -82,7 +82,7 @@ export class Sfx {
       return;
     }
     if (SYNTH_CUES.has(cue)) {
-      this[cue as "bell" | "firework" | "ribbit" | "quack" | "lute"](level);
+      this[cue as "bell" | "ribbit" | "quack" | "lute"](level);
       return;
     }
     const file = spec.files[Math.floor(Math.random() * spec.files.length)];
@@ -156,16 +156,6 @@ export class Sfx {
     oscillator.onended = () => gain.disconnect();
   }
 
-  private noise(seconds: number) {
-    const { context } = this;
-    const buffer = context.createBuffer(1, Math.floor(context.sampleRate * seconds), context.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let index = 0; index < data.length; index += 1) data[index] = Math.random() * 2 - 1;
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    return source;
-  }
-
   private filter(type: BiquadFilterType, frequency: number, q = 1) {
     const filter = this.context.createBiquadFilter();
     filter.type = type;
@@ -184,35 +174,6 @@ export class Sfx {
         gain.exponentialRampToValueAtTime(peak, at + 0.008);
         gain.exponentialRampToValueAtTime(0.0001, at + 4 / (1 + index * 0.25));
       });
-    });
-  }
-
-  private firework(level: number) {
-    const { context } = this;
-    const now = context.currentTime;
-    const shaper = context.createWaveShaper();
-    shaper.curve = new Float32Array([-0.6, -0.2, 0, 0.2, 0.6]);
-    this.tone("sine", now, 0.34, (frequency, gain, at) => {
-      frequency.setValueAtTime(500 + Math.random() * 150, at);
-      frequency.exponentialRampToValueAtTime(2200, at + 0.3);
-      gain.setValueAtTime(0.0001, at);
-      gain.linearRampToValueAtTime(level * 0.12, at + 0.05);
-      gain.linearRampToValueAtTime(0.0001, at + 0.32);
-    }, shaper);
-    const burst = now + 0.32;
-    const crackle = this.noise(0.7);
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(level * 0.35, burst);
-    gain.gain.exponentialRampToValueAtTime(0.0001, burst + 0.6);
-    crackle.connect(this.filter("highpass", 3000)).connect(gain);
-    gain.connect(this.destination);
-    crackle.start(burst);
-    crackle.onended = () => gain.disconnect();
-    this.tone("sine", burst, 0.3, (frequency, thump, at) => {
-      frequency.setValueAtTime(110, at);
-      frequency.exponentialRampToValueAtTime(40, at + 0.25);
-      thump.setValueAtTime(level * 0.5, at);
-      thump.exponentialRampToValueAtTime(0.0001, at + 0.28);
     });
   }
 

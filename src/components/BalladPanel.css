@@ -1,0 +1,11 @@
+.ballad-modal { width: min(640px, 94vw); }
+.ballad-scroll { overflow: auto; padding: 18px 26px; flex: 1; min-height: 200px; }
+.ballad-lyrics { font-family: var(--font-display); font-size: 18px; line-height: 1.6; color: var(--fg); text-align: center; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.ballad-lyrics p { margin: 0; }
+.ballad-coverage { padding-top: 14px; }
+.ballad-coverage h3 { margin: 0 0 8px; font: 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+.ballad-coverage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ballad-coverage li { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.ballad-coverage li strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ballad-coverage li small { color: var(--muted); white-space: nowrap; }
+.quest-footer button:disabled { opacity: 0.5; }

@@ -8,7 +8,7 @@ import type { NavGrid, Vec2 } from "../nav/NavGrid";
 export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "crystalBreath" | "wolfGrowl" | "meow" | "chirp" | "cluck"
   | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow"
   | "spellArcane" | "spellFrost" | "spellLightning" | "boar" | "colossus" | "thunder"
-  | "bell" | "firework" | "ribbit" | "quack" | "lute";
+  | "bell" | "ribbit" | "quack" | "lute" | "girlChuckle";
 
 export interface Puddle {
   x: number;

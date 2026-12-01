@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Agent, ChronicleEntry, SetupStatus, Snapshot, UsageSummary, Village } from "../src/types.js";
+import type { Agent, ChronicleEntry, HarnessId, HarnessInfo, SetupStatus, Snapshot, UsageSummary, Village } from "../src/types.js";
 import type { UsageStoreData } from "./usage.js";
 
 interface StoreData {
@@ -10,12 +10,16 @@ interface StoreData {
   chronicle: ChronicleEntry[];
   queuedAnimations: Array<{ id: string; villageId: string; sessionId?: string; state: string; at: string }>;
   notificationsEnabled: boolean;
+  /** Explicit per-harness switches; a harness without an entry is on when detected. */
+  harnesses: Partial<Record<HarnessId, boolean>>;
   usage: UsageStoreData;
+  prSeen: string[];
+  ballad: { model?: string; lastPerformance: Record<string, number> };
 }
 
 const directory = join(homedir(), ".gitkeep");
 const storePath = join(directory, "gitkeep.json");
-const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, usage: { sessions: {}, daily: {} } };
+const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], ballad: { lastPerformance: {} } };
 let data: StoreData | null = null;
 let writeQueue = Promise.resolve();
 
@@ -39,6 +43,10 @@ export async function readStore(): Promise<StoreData> {
   try {
     data = JSON.parse(await readFile(storePath, "utf8")) as StoreData;
     data.notificationsEnabled ??= false;
+    data.harnesses ??= {};
+    data.prSeen ??= [];
+    data.ballad ??= { lastPerformance: {} };
+    data.ballad.lastPerformance ??= {};
     data.usage ??= { sessions: {}, daily: {} };
     data.usage.sessions ??= {};
     data.usage.daily ??= {};
@@ -99,6 +107,7 @@ export async function snapshot(
   mode: "demo" | "live",
   playbackDelayMs = 0,
   usage?: UsageSummary,
+  harnesses?: HarnessInfo[],
 ): Promise<Snapshot> {
   const current = await readStore();
   return {
@@ -108,6 +117,7 @@ export async function snapshot(
     agents,
     chronicle: current.chronicle.slice(0, 250),
     usage,
+    harnesses,
     playbackDelayMs,
   };
 }

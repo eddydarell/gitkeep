@@ -1,4 +1,5 @@
 import type { Agent } from "../types";
+import { resolveModel } from "./unitOverrides";
 
 export const VILLAGE_KIT = "/models/kit-medieval-village-kit-ca0b43.glb";
 
@@ -6,6 +7,7 @@ const models = {
   king: "/models/fairy-tale-king-ca3943.glb",
   mage: "/models/gnome-mage-base.glb",
   bard: "/models/bard.glb",
+  starGirl: "/models/choral-star-girl-base.glb",
   blacksmith: "/models/black-smith-base.glb",
   knight: "/models/broad-knight-base.glb",
   scribe: "/models/hooded-staff-acolyte-base.glb",
@@ -96,25 +98,32 @@ export function assetForAgent(agent: Agent): string {
     if (creature.includes("butterfly")) return models.butterfly;
     return agent.id.includes("cluck") ? models.cyclops : agent.id.includes("marmalade") ? models.goblin : models.troll;
   }
-  if (agent.kind === "villager") {
-    const role = `${agent.role} ${agent.name}`.toLowerCase();
-    if (role.includes("bard")) return models.bard;
-    if (role.includes("dryad")) return models.dryad;
-    if (role.includes("elf mage")) return models.elfMage;
-    if (role.includes("soldier") || role.includes("knight")) return models.knight;
-    if (role.includes("farmer") || role.includes("garden")) return models.farmer;
-    if (role.includes("elder") || role.includes("herbal")) return models.elder;
-    if (role.includes("baker") || role.includes("woman")) return models.basket;
-    if (role.includes("priest") || role.includes("scribe")) return models.priest;
-    return models.farmer;
-  }
-  if (agent.parentSessionId) return models.mage;
+  if (agent.kind === "villager" && agent.role === "Choral star girl") return models.starGirl;
+  if (agent.kind === "villager") return resolveModel(villagerSlot(agent));
+  return resolveModel(agentSlot(agent));
+}
+
+export function villagerSlot(agent: Agent): string {
   const role = `${agent.role} ${agent.name}`.toLowerCase();
-  if (role.includes("orchestrat") || role.includes("archmage") || role.includes("king")) return models.king;
-  if (role.includes("main") || role.includes("wizard") || role.includes("mage")) return models.mage;
-  if (role.includes("security") || role.includes("audit") || role.includes("review")) return models.knight;
-  if (role.includes("doc") || role.includes("research") || role.includes("scribe")) return models.scribe;
-  if (role.includes("feature") || role.includes("code") || role.includes("blacksmith")) return models.blacksmith;
-  if (role.includes("ranger")) return models.ranger;
-  return models.strategist;
+  if (role.includes("bard")) return "villager.bard";
+  if (role.includes("dryad")) return "villager.dryad";
+  if (role.includes("elf mage")) return "villager.elfMage";
+  if (role.includes("soldier") || role.includes("knight")) return "villager.soldier";
+  if (role.includes("farmer") || role.includes("garden")) return "villager.farmer";
+  if (role.includes("elder") || role.includes("herbal")) return "villager.elder";
+  if (role.includes("baker") || role.includes("woman")) return "villager.baker";
+  if (role.includes("priest") || role.includes("scribe")) return "villager.priest";
+  return "villager.default";
+}
+
+export function agentSlot(agent: Agent): string {
+  if (agent.parentSessionId) return "agent.subagent";
+  const role = `${agent.role} ${agent.name}`.toLowerCase();
+  if (role.includes("orchestrat") || role.includes("archmage") || role.includes("king")) return "agent.orchestrator";
+  if (role.includes("main") || role.includes("wizard") || role.includes("mage")) return "agent.mage";
+  if (role.includes("security") || role.includes("audit") || role.includes("review")) return "agent.review";
+  if (role.includes("doc") || role.includes("research") || role.includes("scribe")) return "agent.docs";
+  if (role.includes("feature") || role.includes("code") || role.includes("blacksmith")) return "agent.code";
+  if (role.includes("ranger")) return "agent.ranger";
+  return "agent.default";
 }

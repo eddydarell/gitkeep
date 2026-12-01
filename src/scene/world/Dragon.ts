@@ -3,6 +3,7 @@ import { angleDifference, approach, type Actor } from "../actors/Actor";
 import { aimBone } from "../agents/poses";
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
+import { emitSceneEvent } from "./progressState";
 
 export type DragonPhase = "approach" | "circle" | "strafe" | "landing" | "grounded" | "takeoff" | "fly-out";
 
@@ -106,7 +107,10 @@ export class DragonController {
       case "fly-out": this.flyOut(actor, state, delta, now); break;
     }
     if (actor.airborne && actor.hp !== undefined && actor.hp <= (actor.maxHp ?? 1) * 0.2 &&
-        state.phase !== "fly-out" && state.phase !== "takeoff") this.retreat(actor, state, now);
+        state.phase !== "fly-out" && state.phase !== "takeoff") {
+      emitSceneEvent("dragon-slain", 20_000);
+      this.retreat(actor, state, now);
+    }
   }
 
   /** Sends the dragon away without a fight (used when night falls). */

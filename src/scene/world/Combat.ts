@@ -5,6 +5,7 @@ import { applyPose, disposeObject, holdAtHand, type PoseResult } from "../agents
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
 import { pickSpell, SPELLS, type SpellKind } from "./spells";
+import { progressState } from "./progressState";
 
 export interface FightState {
   /** Melee and archers defend against the dragon and bear; hunters and mages against the rain raiders. */
@@ -167,6 +168,16 @@ export function isRaider(actor: Actor) {
   return actor.wildlife === "boar" || actor.wildlife === "colossus";
 }
 
+/** How many of each defender answer a raid; a boar pack adds about one hunter per extra boar (up to 5 hunters, 3 mages). */
+export function groveRoster(kind: "boar" | "colossus", count: number) {
+  const extra = Math.max(0, count - 1);
+  return kind === "colossus"
+    ? { hunters: 4, mages: 2 }
+    : { hunters: Math.min(5, 3 + extra), mages: Math.min(3, 2 + (extra >= 2 ? 1 : 0)) };
+}
+
+const liveRaider = (actor: Actor) => !actor.disposed && actor.mode !== "exiting" && actor.mode !== "dying";
+
 /** Village guards: swordsmen who surround ground threats and archers who shoot at the dragon. */
 export class Combat {
   threat: Actor | null = null;
@@ -182,16 +193,41 @@ export class Combat {
   private readonly arrowGeometry = new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4);
   private readonly arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xe8dcc0 });
   private guardSerial = 0;
-  private counterAt = 0;
-  private counterTarget: Actor | null = null;
-  private counterPhase: "none" | "rear" | "swipe" = "none";
-  private counterUntil = 0;
+  private readonly counters = new Map<string, { at: number; target: Actor | null; phase: "none" | "rear" | "swipe"; until: number }>();
+  private pack: Actor[] = [];
   private engagedAt = 0;
 
   constructor(private readonly ctx: WorldContext) {}
 
   get engaged() {
     return this.engagedAt > 0;
+  }
+
+  /** The raiders attacking together (a boar pack); set before start() and refreshed while they fight. */
+  setPack(raiders: Actor[]) {
+    this.pack = raiders;
+  }
+
+  /** Hand the fight to another raider of the same pack without redeploying the defenders. */
+  retarget(threat: Actor) {
+    this.threat = threat;
+  }
+
+  private targets(): Actor[] {
+    const pack = this.pack.filter(liveRaider);
+    return this.threat && isRaider(this.threat) && pack.length ? pack : this.threat ? [this.threat] : [];
+  }
+
+  private targetFor(guard: Actor, fallback: Actor): Actor {
+    const pack = this.targets();
+    if (pack.length <= 1) return pack[0] ?? fallback;
+    const fight = guard.fight;
+    const current = pack.find((raider) => raider.id === fight?.targetId);
+    if (current) return current;
+    const load = (raider: Actor) => this.guards.filter((other) => other.fight?.targetId === raider.id).length;
+    const pick = [...pack].sort((a, b) => load(a) - load(b))[0];
+    if (fight) fight.targetId = pick.id;
+    return pick;
   }
 
   start(threat: Actor) {
@@ -202,10 +238,11 @@ export class Combat {
     const tower = ctx.landmark("watchtower") ?? ctx.center;
     ctx.sound("deploy", tower);
     const grove = isRaider(threat);
-    const melee = grove ? 0 : 3;
+    const melee = grove ? 0 : 3 + progressState.extraGuards;
     const archers = grove ? 0 : threat.wildlife === "dragon" ? 2 : 0;
-    const hunters = grove ? (threat.wildlife === "colossus" ? 4 : 3) : 0;
-    const mages = grove ? 2 : 0;
+    const roster = grove ? groveRoster(threat.wildlife as "boar" | "colossus", this.pack.filter(liveRaider).length) : { hunters: 0, mages: 0 };
+    const { hunters, mages } = roster;
+    const raiders = grove ? this.pack.filter(liveRaider) : [];
     const total = melee + archers + hunters + mages;
     for (let index = 0; index < total; index += 1) {
       const id = `village-guard-${++this.guardSerial}`;
@@ -222,7 +259,7 @@ export class Combat {
       guard.mode = "fighting";
       guard.fight = {
         role: roster,
-        targetId: threat.id,
+        targetId: raiders.length ? raiders[index % raiders.length].id : threat.id,
         slotAngle: (index / Math.max(1, melee || total)) * Math.PI * 2 + Math.random() * 0.6,
         phase: "march",
         phaseStartedAt: ctx.now(),
@@ -247,8 +284,9 @@ export class Combat {
   stop() {
     if (!this.threat && !this.guards.length) return;
     this.threat = null;
+    this.pack = [];
     this.engagedAt = 0;
-    this.counterPhase = "none";
+    this.counters.clear();
     const { ctx } = this;
     const tower = ctx.landmark("watchtower") ?? ctx.center;
     this.guards.forEach((guard) => {
@@ -289,14 +327,18 @@ export class Combat {
 
   update(delta: number, now: number) {
     const { ctx } = this;
-    const threat = this.threat;
+    let threat = this.threat;
     this.guards = this.guards.filter((guard) => !guard.disposed);
     if (threat && (threat.disposed || !ctx.actors.has(threat.id))) {
-      this.stop();
-      return;
+      const heir = threat.wildlife === "boar" ? this.pack.find((raider) => raider !== threat && liveRaider(raider) && ctx.actors.has(raider.id)) : undefined;
+      if (!heir) {
+        this.stop();
+        return;
+      }
+      this.threat = threat = heir;
     }
-    if (threat) this.counterAttack(threat, now, delta);
-    this.guards.forEach((guard) => this.updateGuard(guard, threat, delta, now));
+    if (threat) this.targets().forEach((raider) => this.counterAttack(raider, now, delta));
+    this.guards.forEach((guard) => this.updateGuard(guard, threat && !threat.airborne ? this.targetFor(guard, threat) : threat, delta, now));
     this.updateArrows(delta);
     this.updateSpells(delta);
     const fighting = (guard: Actor) => {
@@ -446,7 +488,7 @@ export class Combat {
       velocity: new THREE.Vector3(0, 1.2, 0), spread: 3, life: 0.35, size: 0.1, color: 0xffe9a8, gravity: 5,
     });
     if (threat.hp !== undefined) {
-      threat.hp = Math.max(0, threat.hp - (6 + Math.random() * 4));
+      threat.hp = Math.max(0, threat.hp - (6 + Math.random() * 4) * progressState.defenderStrength);
       threat.hitFlash = 0.18;
     }
   }
@@ -592,7 +634,7 @@ export class Combat {
   private landSpell(threat: Actor, kind: SpellKind, at: THREE.Vector3) {
     const { ctx } = this;
     const spec = SPELLS[kind];
-    if (threat.hp !== undefined) threat.hp = Math.max(0, threat.hp - (spec.damage[0] + Math.random() * (spec.damage[1] - spec.damage[0])));
+    if (threat.hp !== undefined) threat.hp = Math.max(0, threat.hp - (spec.damage[0] + Math.random() * (spec.damage[1] - spec.damage[0])) * progressState.defenderStrength);
     threat.hitFlash = 0.2;
     ctx.sparks.burst(at, kind === "lightning" ? 16 : 12, { spread: 3.4, life: 0.5, size: 0.16, color: spec.color, gravity: kind === "frost" ? 1 : 3 });
     if (kind === "frost") threat.slowUntil = ctx.now() + 2.6;
@@ -665,7 +707,7 @@ export class Combat {
 
   private updateArrows(delta: number) {
     const { ctx } = this;
-    const threat = this.threat;
+    const targets = this.targets();
     for (let index = this.arrows.length - 1; index >= 0; index -= 1) {
       const arrow = this.arrows[index];
       arrow.age += delta;
@@ -674,9 +716,12 @@ export class Combat {
       const direction = arrow.velocity.clone().normalize();
       arrow.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
       let remove = arrow.age > 3.5;
-      const hitRange = threat?.airborne ? 1.7 : (threat?.species.radius ?? 0) + 0.45;
-      const hitHeight = threat?.airborne ? 0.8 : (threat?.species.height ?? 0) * 0.55;
-      if (threat && arrow.mesh.position.distanceTo(threat.object.position.clone().setY(threat.object.position.y + hitHeight)) < hitRange) {
+      const threat = targets.find((candidate) => {
+        const range = candidate.airborne ? 1.7 : candidate.species.radius + 0.45;
+        const height = candidate.airborne ? 0.8 : candidate.species.height * 0.55;
+        return arrow.mesh.position.distanceTo(candidate.object.position.clone().setY(candidate.object.position.y + height)) < range;
+      });
+      if (threat) {
         remove = true;
         if (threat.hp !== undefined) threat.hp = Math.max(0, threat.hp - (threat.airborne ? 3.2 + Math.random() * 1.6 : 3 + Math.random() * 2));
         threat.hitFlash = 0.2;
@@ -695,32 +740,37 @@ export class Combat {
   private counterAttack(threat: Actor, now: number, delta: number) {
     const { ctx } = this;
     if (threat.airborne || threat.disposed) return;
+    let counter = this.counters.get(threat.id);
+    if (!counter) {
+      counter = { at: 0, target: null, phase: "none", until: 0 };
+      this.counters.set(threat.id, counter);
+    }
     const kind = threat.wildlife;
     const grove = kind === "boar" || kind === "colossus";
     const reachFor = (guard: Actor) => threat.species.radius + guard.species.radius + (kind === "colossus" ? 2.1 : 1.4);
     const lean = kind === "bear" ? -0.55 : kind === "colossus" ? -0.3 : kind === "boar" ? 0.3 : 0;
     const windup = kind === "colossus" ? 0.7 : kind === "boar" ? 0.3 : 0.5;
     const leaning = kind === "bear" || grove;
-    if (this.counterPhase === "none") {
-      if (now < this.counterAt) return;
+    if (counter.phase === "none") {
+      if (now < counter.at) return;
       const target = this.guards.find((guard) => guard.fight && guard.fight.phase !== "stunned" && guard.fight.phase !== "retreat" &&
         Math.hypot(guard.object.position.x - threat.object.position.x, guard.object.position.z - threat.object.position.z) < reachFor(guard));
       if (!target) return;
-      this.counterTarget = target;
-      this.counterPhase = "rear";
-      this.counterUntil = now + windup;
+      counter.target = target;
+      counter.phase = "rear";
+      counter.until = now + windup;
       if (leaning) ctx.loco.stop(threat);
       threat.faceTarget = { x: target.object.position.x, z: target.object.position.z };
-    } else if (this.counterPhase === "rear") {
-      const t = 1 - Math.max(0, this.counterUntil - now) / windup;
+    } else if (counter.phase === "rear") {
+      const t = 1 - Math.max(0, counter.until - now) / windup;
       if (leaning) threat.tilt.rotation.x = lean * Math.min(1, t);
-      if (now >= this.counterUntil) {
-        this.counterPhase = "swipe";
-        this.counterUntil = now + 0.25;
+      if (now >= counter.until) {
+        counter.phase = "swipe";
+        counter.until = now + 0.25;
         const sweep = kind === "dragon" ? 4.2 : kind === "colossus" ? 4.6 : 0;
         const swept = sweep
           ? this.guards.filter((guard) => Math.hypot(guard.object.position.x - threat.object.position.x, guard.object.position.z - threat.object.position.z) < sweep)
-          : this.counterTarget ? [this.counterTarget] : [];
+          : counter.target ? [counter.target] : [];
         swept.forEach((guard) => this.knock(guard, threat.object.position, kind === "boar" ? 9 : 7, kind === "colossus" ? 1.8 : 1.5));
         if (swept.length) ctx.shake(kind === "dragon" ? 0.4 : kind === "colossus" ? 0.45 : 0.22);
         if (kind === "wolf") ctx.sound("wolfGrowl", { x: threat.object.position.x, z: threat.object.position.z });
@@ -733,11 +783,11 @@ export class Combat {
       }
     } else {
       if (leaning) threat.tilt.rotation.x *= Math.exp(-8 * delta);
-      if (now >= this.counterUntil) {
-        this.counterPhase = "none";
+      if (now >= counter.until) {
+        counter.phase = "none";
         threat.tilt.rotation.x = 0;
         threat.faceTarget = null;
-        this.counterAt = now + (kind === "wolf" ? 1.5 + Math.random() * 1.2 : kind === "boar" ? 1.4 + Math.random() : kind === "colossus" ? 3 + Math.random() * 1.4 : 2.4 + Math.random() * 1.6);
+        counter.at = now + (kind === "wolf" ? 1.5 + Math.random() * 1.2 : kind === "boar" ? 1.4 + Math.random() : kind === "colossus" ? 3 + Math.random() * 1.4 : 2.4 + Math.random() * 1.6);
       }
     }
   }

@@ -7,14 +7,19 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { platform } from "node:os";
-import type { Agent, ChronicleEntry, GitCommit, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
+import type { Agent, ChronicleEntry, GitCommit, HarnessId, HarnessInfo, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
 import { createOpenCodeSession, discoverOpenCode, loadModelPrices, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { registry, type VillageDirectory } from "./harness/registry.js";
 import { safeEventSummary, stateForEvent } from "./privacy.js";
 import { interpretEvent } from "./events.js";
 import { UsageTracker } from "./usage.js";
 import { assignAgentNames, pickAgentName } from "./names.js";
 import { collectRepoFacts } from "./facts.js";
+import { PrPoller } from "./github/pr/poller.js";
+import { registerPrRoutes, onPrEvents } from "./github/pr/routes.js";
+import { registerBalladRoutes } from "./ballad/routes.js";
+import { createStatsService, registerStatsRoutes, onStatsEvents, type StatsService } from "./stats/index.js";
 
 const execFileAsync = promisify(execFile);
 const app = express();
@@ -25,9 +30,12 @@ const isProduction = process.env.NODE_ENV === "production";
 const clients = new Set<Response>();
 let setup: SetupStatus = { opencode: "unknown", gh: "unknown" };
 let agents: Agent[] = [];
+let externalAgents: Agent[] = [];
+let villageDirectories: VillageDirectory[] = [];
 let openCodeStream: Awaited<ReturnType<typeof subscribeEvents>> | null = null;
 let reconnecting = false;
 let playbackDelayMs = 0;
+let stats: StatsService | null = null;
 let currentMode: "demo" | "live" = "demo";
 
 function isLoopback(value = "") {
@@ -108,7 +116,29 @@ async function ensurePrices() {
 
 async function currentSnapshot() {
   const active = await tracker();
-  return snapshot(setup, agents, currentMode, playbackDelayMs, active.summary());
+  return snapshot(setup, currentMode === "demo" ? agents : [...agents, ...externalAgents], currentMode, playbackDelayMs, active.summary(), await harnessInfos());
+}
+
+async function harnessInfos(): Promise<HarnessInfo[]> {
+  const store = await readStore();
+  return registry.info(store.harnesses, { opencode: { found: setup.opencode === "connected", detail: "Connected to the OpenCode service" } });
+}
+
+async function harnessEnabled(id: HarnessId) {
+  return (await readStore()).harnesses[id] !== false;
+}
+
+/** Folds sessions from the read-only harnesses into agents for the registered villages. */
+async function updateExternalAgents() {
+  const active = await tracker();
+  const found = registry.agents(villageDirectories);
+  const previous = externalAgents;
+  const named = assignAgentNames([...agents, ...found], [...agents, ...previous]).slice(agents.length);
+  externalAgents = named.map((agent) => {
+    if (agent.tokens) active.apply(agent.sessionId, agent.tokens, undefined, agent.model);
+    const usage = active.session(agent.sessionId);
+    return { ...agent, estimatedCostUsd: usage ? usage.estimatedUsd : undefined };
+  });
 }
 
 async function updateAllVillages() {
@@ -116,16 +146,20 @@ async function updateAllVillages() {
   const active = await tracker();
   await ensurePrices();
   const previousAgents = agents;
+  const openCodeOn = await harnessEnabled("opencode");
+  const directories: VillageDirectory[] = [];
   const results = await Promise.all(store.villages.map(async (village) => {
     const listed = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 })
       .catch(() => ({ stdout: `worktree ${village.path}\nbranch refs/heads/${village.branch}` }));
     const requests = listed.stdout.split(/\n\n+/).map((block) => {
       const directory = block.match(/^worktree (.+)$/m)?.[1];
       const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? village.branch;
-      return directory ? reconcileVillage(village, directory, branch, previousAgents) : Promise.resolve([]);
+      if (directory) directories.push({ villageId: village.id, path: directory, branch });
+      return directory && openCodeOn ? reconcileVillage(village, directory, branch, previousAgents) : Promise.resolve([]);
     });
     return (await Promise.all(requests)).flat();
   }));
+  villageDirectories = directories;
   agents = assignAgentNames(results.flat(), previousAgents).map((agent) => {
     const previous = previousAgents.find((item) => item.sessionId === agent.sessionId);
     if (agent.tokens) active.apply(agent.sessionId, agent.tokens, agent.reportedCostUsd, agent.model ?? previous?.model);
@@ -133,6 +167,7 @@ async function updateAllVillages() {
     const running = agent.state === "working" || agent.state === "thinking";
     return {
       ...agent,
+      harness: "opencode" as const,
       model: agent.model ?? previous?.model,
       estimatedCostUsd: usage ? usage.estimatedUsd : undefined,
       toolName: agent.state === "working" ? previous?.toolName : undefined,
@@ -141,7 +176,30 @@ async function updateAllVillages() {
       lastOutcomeAt: previous?.lastOutcomeAt,
     };
   });
+  await updateExternalAgents();
+  await recordStats(store.villages, active);
   schedulePersist();
+}
+
+async function recordStats(villages: Village[], active: UsageTracker) {
+  if (!stats) return;
+  const all = [...agents, ...externalAgents];
+  const total = active.summary().allTime;
+  stats.record({ type: "usage", tokens: Object.values(total.tokens).reduce((sum, value) => sum + value, 0), usd: total.reportedUsd || total.estimatedUsd, total: true });
+  stats.record({ type: "concurrency", n: all.filter((agent) => agent.kind === "agent" && (agent.state === "working" || agent.state === "thinking")).length });
+  await Promise.all(villages.map(async (village) => {
+    if (!stats) return;
+    void stats.backfillRealm(village.id, village.path, () => ({ sessions: all.filter((agent) => agent.villageId === village.id && agent.kind === "agent").map((agent) => ({ harness: agent.harness ?? "opencode", sessionId: agent.sessionId, completed: agent.state === "complete" })) }));
+    try {
+      const email = (await execFileAsync("git", ["config", "user.email"], { cwd: village.path, timeout: 3000 })).stdout.trim();
+      if (!email) return;
+      const log = await execFileAsync("git", ["log", "--all", "--regexp-ignore-case", "-F", `--author=<${email}>`, "--format=%H %ct", "-n", "30"], { cwd: village.path, timeout: 5000 });
+      log.stdout.split("\n").filter(Boolean).forEach((line) => {
+        const [sha, ts] = line.split(" ");
+        stats?.record({ type: "commit", realmId: village.id, sha, ts: Number(ts) * 1000 });
+      });
+    } catch { /* not a git checkout or no identity */ }
+  }));
 }
 
 async function pushSnapshot() {
@@ -151,7 +209,13 @@ async function pushSnapshot() {
 async function handleOpenCodeEvent(input: unknown) {
   const info = interpretEvent(input, toolCalls);
   if (!info) return;
+  if (!await harnessEnabled("opencode")) return;
   const { sessionId, type } = info;
+  const known = agents.find((agent) => agent.sessionId === sessionId);
+  const activityCwd = info.directory ?? known?.location ?? "";
+  if (type.includes("session.created")) registry.emitActivity({ harness: "opencode", sessionId, cwd: activityCwd, kind: "spawn", ts: Date.now() });
+  else if (type.includes("tool.called")) registry.emitActivity({ harness: "opencode", sessionId, cwd: activityCwd, kind: "tool", ts: Date.now(), toolName: info.toolName });
+  else if (type.includes("execution.succeeded") || type.includes("session.idle")) registry.emitActivity({ harness: "opencode", sessionId, cwd: activityCwd, kind: "complete", ts: Date.now() });
   const lookup = agents.find((agent) => agent.sessionId === sessionId);
   const storedVillages = (await readStore()).villages;
   const eventDirectory = info.directory;
@@ -324,8 +388,23 @@ app.get("/api/events", (_req, res) => {
 app.get("/api/health", (_req, res) => res.json({ ok: true, mode: currentMode }));
 
 app.get("/api/setup", async (_req, res) => {
-  setup = { ...setup, gh: await checkGh() };
+  setup = { ...setup, gh: await checkGh(), harnesses: await harnessInfos() };
   res.json(setup);
+});
+
+app.get("/api/harnesses", async (_req, res) => {
+  res.json({ harnesses: await harnessInfos() });
+});
+
+app.post("/api/harnesses/:id", async (req, res) => {
+  const id = req.params.id as HarnessId;
+  if (!registry.get(id)) return res.status(404).json({ error: "Unknown harness" });
+  if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled must be a boolean" });
+  await updateStore((store) => { store.harnesses[id] = req.body.enabled; });
+  await registry.pollOnce();
+  await updateAllVillages();
+  await pushSnapshot();
+  res.json({ harnesses: await harnessInfos() });
 });
 
 app.post("/api/opencode/start", async (_req, res) => {
@@ -384,35 +463,6 @@ app.post("/api/repositories/:id/remote", async (req, res) => {
   });
   await pushSnapshot();
   res.json({ githubRemote: remote.name, repository: remote.repository });
-});
-
-function shellQuote(value: string) {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-app.post("/api/repositories/:id/open-cli", async (_req, res) => {
-  if (platform() !== "darwin") return res.status(501).json({ error: "Opening the OpenCode terminal is currently supported on macOS only" });
-  const store = await readStore();
-  const village = store.villages.find((item) => item.id === _req.params.id);
-  if (!village) return res.status(404).json({ error: "Village not found" });
-  try {
-    await execFileAsync("opencode", ["--version"], { cwd: village.path, timeout: 5000 });
-    if (setup.opencode !== "connected") {
-      setup = { ...setup, ...await startOpenCode(), gh: await checkGh() };
-      currentMode = "live";
-      await connectStream();
-    }
-    const command = `opencode ${shellQuote(village.path)}`;
-    const appleScriptCommand = command.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const script = `tell application "Terminal"\nactivate\ndo script "${appleScriptCommand}"\nend tell`;
-    await execFileAsync("osascript", ["-e", script], { timeout: 8000 });
-    await updateAllVillages();
-    await pushSnapshot();
-    res.json({ opened: true, path: village.path });
-  } catch (error) {
-    const detail = error as NodeJS.ErrnoException & { stderr?: string };
-    res.status(502).json({ error: detail.code === "ENOENT" ? "OpenCode CLI or macOS Terminal automation is unavailable" : detail.stderr?.trim() || "Could not open OpenCode CLI" });
-  }
 });
 
 function remoteRepository(village: Village) {
@@ -681,6 +731,42 @@ app.post("/api/notifications", async (req, res) => {
   res.json({ enabled: req.body.enabled });
 });
 
+app.use("/api/stats", (req, res, next) => (stats ? next() : res.status(503).json({ error: "Stats are loading" })));
+const prPoller = new PrPoller({
+  loadSeen: async () => (await readStore()).prSeen,
+  saveSeen: async (keys: string[]) => { await updateStore((store) => { store.prSeen = keys; }); },
+});
+registerPrRoutes(app, prPoller);
+onPrEvents(prPoller, (type, payload) => broadcast({ type, payload }));
+
+registerBalladRoutes(app, {
+  getEntries: async () => (await readStore()).chronicle,
+  getAgents: (realmId) => (currentMode === "demo" ? agents : [...agents, ...externalAgents]).filter((agent) => agent.villageId === realmId),
+  getFacts: async (realmId) => {
+    const village = (await readStore()).villages.find((item) => item.id === realmId);
+    return village ? collectRepoFacts(village.path) : null;
+  },
+  getCommitSubjects: async (realmId, sinceTs) => {
+    const village = (await readStore()).villages.find((item) => item.id === realmId);
+    if (!village) return [];
+    try {
+      const { stdout } = await execFileAsync("git", ["-C", village.path, "log", `--since=${new Date(sinceTs).toISOString()}`, "--pretty=%s", "-n", "12"], { timeout: 5000 });
+      return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+    } catch { return []; }
+  },
+  getSelectedModel: async () => (await readStore()).ballad.model,
+  getLastPerformance: async (realmId) => (await readStore()).ballad.lastPerformance[realmId],
+  setLastPerformance: async (realmId, ts) => { await updateStore((store) => { store.ballad.lastPerformance[realmId] = ts; }); },
+  getRealmName: async (realmId) => (await readStore()).villages.find((item) => item.id === realmId)?.name,
+});
+
+app.get("/api/ballad-settings", async (_req, res) => res.json({ model: (await readStore()).ballad.model ?? null }));
+app.post("/api/ballad-settings", async (req, res) => {
+  const model = typeof req.body?.model === "string" && req.body.model.length < 200 ? req.body.model : undefined;
+  await updateStore((store) => { store.ballad.model = model; });
+  res.json({ model: model ?? null });
+});
+
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: error instanceof Error ? error.message : "Internal server error" });
 });
@@ -691,9 +777,25 @@ async function start() {
   const store = await readStore();
   setup = { ...setup, notificationsEnabled: store.notificationsEnabled };
   if (store.villages.length) currentMode = "live";
+  registry.on("change", () => {
+    if (currentMode !== "live") return;
+    void updateExternalAgents().then(pushSnapshot).catch(() => undefined);
+  });
+  registry.start(async () => (await readStore()).harnesses);
+  prPoller.start();
+  stats = await createStatsService({ realmForCwd: (cwd) => villageDirectories.filter((item) => cwd === item.path || cwd.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0]?.villageId });
+  registerStatsRoutes(app, stats);
+  onStatsEvents(stats, broadcast);
+  registry.on("activity", (record) => stats?.record({ type: "activity", ...record }));
+  prPoller.on("dashboard", (dashboard) => {
+    dashboard.merged.forEach((pr) => stats?.record({ type: "pr", kind: "merged", id: pr.id }));
+    dashboard.reviewed.forEach((pr) => stats?.record({ type: "pr", kind: "reviewed", id: pr.id }));
+  });
   if (setup.opencode === "connected") {
     await updateAllVillages();
     await connectStream();
+  } else if (store.villages.length) {
+    await updateAllVillages();
   }
   if (isProduction) {
     const webRoot = join(__dirname, "../dist");
@@ -707,6 +809,9 @@ async function start() {
   }, 30_000);
   process.on("SIGINT", () => {
     clearInterval(reconcileTimer);
+    registry.stop();
+    void stats?.flush();
+    prPoller.stop?.();
     openCodeStream?.close();
     process.exit(0);
   });

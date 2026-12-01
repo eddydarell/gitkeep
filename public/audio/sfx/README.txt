@@ -69,3 +69,6 @@ Attribution:
 - Wolf howl 2: Sound Effect by <a href="https://pixabay.com/users/freeeverythingxx-47251115/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=268619">FreeEverythingxx</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=268619">Pixabay</a>
 
 - Wolf growl: Sound Effect by <a href="https://pixabay.com/users/alice_soundz-44907632/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=224086">Alice_soundz</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=224086">Pixabay</a>
+
+- Girl chuckle: Sound Effect by <a href="https://pixabay.com/users/freesound_community-46691455/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">freesound_community</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">Pixabay</a>
+

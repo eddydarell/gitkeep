@@ -39,6 +39,7 @@ export const SOUND_ATTRIBUTIONS: SoundAttribution[] = [
   pixabay("Barking dog", ["barking_dog.mp3", "barking_dog_long.mp3"], "DRAGON-STUDIO", "https://pixabay.com/users/dragon-studio-38165424/"),
   pixabay("Jingle bells", ["jingle_bells_long.mp3"], "JonasBlakewood", "https://pixabay.com/users/jonasblakewood-48502311/"),
   pixabay("Ho ho ho", ["ho_ho_ho.mp3"], "Otto", "https://pixabay.com/users/voicebosch-30143949/"),
+  pixabay("Girl chuckle", ["girl_chuckle.mp3"], "freesound_community", "https://pixabay.com/users/freesound_community-46691455/"),
   pixabay("Bird chirping", ["bird_chirping.mp3"], "freesound_community", "https://pixabay.com/users/freesound_community-46691455/"),
   pixabay("Bear growl", ["bear_growl.mp3"], "universfield", "https://pixabay.com/users/universfield-28281460/"),
   pixabay("Chicken clucking", ["wings_of_freedom-chicken-sound-402826.mp3"], "tran tran", "https://pixabay.com/users/wings_of_freedom-47109921/"),

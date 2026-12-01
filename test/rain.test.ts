@@ -109,3 +109,15 @@ test("the bard and the grave marker have their own bundled models", async () => 
   assert.ok(publicFile(assetForAgent(bard)));
   assert.ok(publicFile(GRAVE_MODEL));
 });
+
+test("a thorn boar raid is a pack of two or three and defenders scale with it", async () => {
+  const { boarPackSize } = await import("../src/scene/world/Ecology.js");
+  const { groveRoster } = await import("../src/scene/world/Combat.js");
+  const sizes = new Set([0, 0.25, 0.49, 0.5, 0.75, 0.999].map(boarPackSize));
+  assert.deepEqual([...sizes].sort(), [2, 3]);
+  assert.deepEqual(groveRoster("boar", 1), { hunters: 3, mages: 2 });
+  assert.equal(groveRoster("boar", 2).hunters, 4);
+  assert.deepEqual(groveRoster("boar", 3), { hunters: 5, mages: 3 });
+  assert.deepEqual(groveRoster("boar", 9), { hunters: 5, mages: 3 });
+  assert.deepEqual(groveRoster("colossus", 1), { hunters: 4, mages: 2 });
+});

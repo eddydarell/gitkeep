@@ -2,8 +2,20 @@ import * as THREE from "three";
 import type { Agent } from "../../types";
 import type { Actor } from "../actors/Actor";
 import type { Vec2 } from "../nav/NavGrid";
+import type { Ballad } from "../../ballad";
+import { balladOrFallback, bubbleSchedule, fallbackBallad, LINE_SECONDS, type BubbleSlot } from "../../balladLogic";
 import type { WorldContext } from "./context";
 
+/** How the bard talks to the rest of the app about his ballad. */
+export interface BardHooks {
+  getRealmId?: () => string;
+  getBallad?: (realmId: string) => Promise<Ballad>;
+  onBalladPerformed?: (realmId: string) => void;
+  onBardClick?: (realmId: string) => void;
+}
+
+/** Seconds before a visit when the ballad is requested. */
+const PREFETCH_LEAD = 30;
 const MAX_LISTENERS = 5;
 const NOTE_COLORS = [0xffe27a, 0xffffff, 0xfff1b0];
 
@@ -51,8 +63,39 @@ export class Bard {
   private listeners: Listener[] = [];
   private readonly at = new THREE.Vector3();
 
-  constructor(private readonly ctx: WorldContext) {
+  private ballad: { realmId: string; data: Ballad } | null = null;
+  private requesting = false;
+  private slots: BubbleSlot[] = [];
+  private lines: string[] = [];
+  private slot = 0;
+  private startedAt = 0;
+  private sungRealm = "";
+
+  constructor(private readonly ctx: WorldContext, private readonly hooks: BardHooks = {}) {
     this.nextVisit = ctx.now() + firstBardDelay(() => ctx.random());
+    ctx.onClick((click) => this.handleClick(click));
+  }
+
+  private realmId() {
+    return this.hooks.getRealmId?.() ?? "";
+  }
+
+  private prefetch() {
+    if (this.requesting || !this.hooks.getBallad) return;
+    const realmId = this.realmId();
+    if (this.ballad?.realmId === realmId) return;
+    this.requesting = true;
+    balladOrFallback(Promise.resolve().then(() => this.hooks.getBallad!(realmId))).then((data) => {
+      this.ballad = { realmId, data };
+    }).finally(() => { this.requesting = false; });
+  }
+
+  private handleClick(click: { actor: Actor | null; ground: Vec2 | null }): boolean {
+    const bard = this.bard;
+    if (!bard || bard.disposed || click.actor !== bard || this.stage === "leaving") return false;
+    if (this.stage !== "performing") this.ctx.say(bard, "Care for a song, traveller?", 3000);
+    this.hooks.onBardClick?.(this.realmId());
+    return true;
   }
 
   private duck(on: boolean) {
@@ -146,7 +189,16 @@ export class Bard {
     if (!bard || bard.disposed || this.stage !== "arriving") return;
     this.stage = "performing";
     const now = ctx.now();
-    this.endsAt = now + performanceLength(() => ctx.random());
+    const realmId = this.realmId();
+    const ballad = this.ballad?.realmId === realmId ? this.ballad.data : fallbackBallad();
+    this.ballad = null;
+    this.lines = ballad.lines;
+    this.sungRealm = realmId;
+    const schedule = bubbleSchedule(this.lines.length, performanceLength(() => ctx.random()), LINE_SECONDS);
+    this.slots = schedule.slots;
+    this.slot = 0;
+    this.startedAt = now;
+    this.endsAt = now + schedule.duration;
     this.nextNote = now + 0.3;
     this.nextSparkle = now + 0.5;
     this.nextRecruit = now;
@@ -186,6 +238,7 @@ export class Bard {
   update(_delta: number, now: number) {
     const { ctx } = this;
     if (this.stage === "idle") {
+      if (now >= this.nextVisit - PREFETCH_LEAD) this.prefetch();
       if (now >= this.nextVisit) {
         if (ctx.phase === "day" && !ctx.raining && !ctx.underAttack) this.begin(now);
         else this.nextVisit = now + 10;
@@ -209,8 +262,14 @@ export class Bard {
     }
     if (this.stage !== "performing") return;
     if (now >= this.endsAt) {
+      this.hooks.onBalladPerformed?.(this.sungRealm);
       this.finish();
       return;
+    }
+    while (this.slot < this.slots.length && now >= this.startedAt + this.slots[this.slot].at) {
+      const line = this.lines[this.slots[this.slot].index];
+      this.slot += 1;
+      if (line) ctx.say(bard, line, LINE_SECONDS * 1000 - 200);
     }
 
     bard.tilt.rotation.z = Math.sin(now * 3.2) * 0.06;

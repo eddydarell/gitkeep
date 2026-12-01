@@ -6,6 +6,7 @@ import { GRAVE_MODEL } from "../AssetRegistry";
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
 import { graveSites } from "./graves";
+import { emitSceneEvent } from "./progressState";
 
 export const MAX_GRAVES = 8;
 export const GRAVE_KEY = "gitkeep-graves";
@@ -167,6 +168,7 @@ export class Graveyard {
   private onOutcome(outcome: "success" | "failure", agent: Agent) {
     this.load(agent.villageId ?? "default");
     if (outcome !== "failure") return;
+    emitSceneEvent("grave");
     this.place(this.added, true);
     this.added += 1;
     this.write();

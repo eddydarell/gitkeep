@@ -1,11 +1,14 @@
 import * as THREE from "three";
+import { HARNESS_BADGES } from "../harness";
 import { Bard } from "./world/Bard";
+import type { Ballad } from "../ballad";
 import { Graveyard } from "./world/Graveyard";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { Agent, AgentActivity } from "../types";
 import { assetForAgent, SCORCHED_TREE_MODEL, VILLAGE_KIT, WILLOW_MODEL } from "./AssetRegistry";
+import { UNIT_OVERRIDES_EVENT } from "./unitOverrides";
 import { agentActivity, visibleInVillage } from "./Behavior";
 import { VillageNavigation } from "./Navigation";
 import { NavGrid, type NavSource, type Vec2 } from "./nav/NavGrid";
@@ -19,7 +22,6 @@ import { Labels, type LabelSpec } from "./fx/Labels";
 import { Particles, Slashes } from "./fx/Particles";
 import { Atmosphere } from "./world/Atmosphere";
 import { Campfire } from "./world/Campfire";
-import { Fireworks } from "./world/Fireworks";
 import { Rainbow } from "./world/Rainbow";
 import { Scorch } from "./world/Scorch";
 import { ChapelBell } from "./world/ChapelBell";
@@ -34,6 +36,12 @@ import { GiftShower } from "./world/GiftShower";
 import { applyGreetingPose, beginGreeting, canGreet, updateGreeting } from "./world/Greetings";
 import { habitatFor, interestFor } from "./world/habitat";
 import { Priest } from "./world/Priest";
+import { Progression } from "./world/Progression";
+import { TrophyHall, type HallTrophy } from "./world/TrophyHall";
+import { setSceneEventSink, emitSceneEvent } from "./world/progressState";
+import type { SceneEventKind } from "../statsTypes";
+import { StarGirl } from "./world/StarGirl";
+import type { Announcement, PrDashboard } from "../prTypes";
 import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
 import { Weather, type WeatherMode } from "./world/Weather";
@@ -74,7 +82,7 @@ const mat = (color: number, roughness = 1) => new THREE.MeshStandardMaterial({ c
 
 const AGENT_FIELDS = [
   "state", "permission", "toolName", "activity", "inputTokens", "outputTokens", "tokens", "reportedCostUsd",
-  "estimatedCostUsd", "model", "lastOutcome", "lastOutcomeAt", "name", "role", "branch", "location", "parentSessionId",
+  "estimatedCostUsd", "model", "lastOutcome", "lastOutcomeAt", "name", "role", "branch", "location", "parentSessionId", "harness",
 ] as const;
 
 const STATIONS: Partial<Record<AgentActivity, string>> = {
@@ -95,6 +103,14 @@ export interface SceneHandle {
   resize: () => void;
   update: (agents: Agent[], selectedId: string | null, mode: "overview" | "follow", underAttack: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
+  /** Applies what a realm level unlocks (decorations, buildings, residents, stronger defenders). */
+  setProgress: (level: number) => void;
+  /** Puts the earned trophies on the Trophy Hall dais. */
+  setTrophies: (list: HallTrophy[]) => void;
+  /** Gives the choral star girl the latest PR dashboard (for her idle lines). */
+  setPrDashboard: (dashboard: PrDashboard | null) => void;
+  /** Queues PR news for the choral star girl to announce. */
+  announcePrs: (list: Announcement[]) => void;
   triggerWildlife: (trigger: WildlifeTrigger) => boolean;
   /** Jumps the village clock to day or night. */
   setPhase: (phase: Phase) => void;
@@ -143,8 +159,20 @@ export interface SceneCallbacks {
   onSound?: (cue: SoundCue, volume: number) => void;
   /** A line for a character to say when clicked; `topic` is "santa" for his Christmas greeting. */
   getChatter?: (who: Agent, topic: "chat" | "santa") => string | null;
+  /** The id of the realm currently shown (used by the bard's ballad). */
+  getRealmId?: () => string;
+  /** The bard's ballad for a realm; the scene falls back to a folk verse if this fails or takes over 5s. */
+  getBallad?: (realmId: string) => Promise<Ballad>;
+  /** The bard finished singing the ballad. */
+  onBalladPerformed?: (realmId: string) => void;
+  /** The bard was clicked: open the ballad panel. */
+  onBardClick?: (realmId: string) => void;
+  /** The choral star girl was clicked: open the PR panel. */
+  onStarGirlClick?: () => void;
   onProgress?: (fraction: number) => void;
   onReady?: () => void;
+  /** A village event worth counting: raid repelled, dragon slain, Santa caught, a grave dug. */
+  onSceneEvent?: (kind: SceneEventKind) => void;
 }
 
 interface Effect {
@@ -153,6 +181,8 @@ interface Effect {
 }
 
 export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElement, callbacks: SceneCallbacks): SceneHandle {
+  let starGirl: StarGirl | null = null;
+  let prDashboard: PrDashboard | null = null;
   const sceneSeed = Math.floor(Math.random() * 0xffff_ffff) >>> 0;
   let randomState = sceneSeed || 1;
   const random = () => {
@@ -266,6 +296,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let currentSelected: string | null = null;
   let currentMode: "overview" | "follow" = "overview";
   let pendingAgents: Agent[] | null = null;
+  let progression: Progression | null = null;
+  let trophyHall: TrophyHall | null = null;
+  let pendingLevel = 1;
+  let pendingTrophies: HallTrophy[] = [];
+  setSceneEventSink((kind) => callbacks.onSceneEvent?.(kind));
   let shakeAmount = 0;
   const shakeOffset = new THREE.Vector3();
   let labelTick = 0;
@@ -341,8 +376,6 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         volume *= 0.8;
       } else if (cue === "bell") {
         volume = 0.7;
-      } else if (cue === "firework") {
-        volume *= 0.8;
       } else if (cue === "howl") {
         volume = 0.4;
       } else if (cue === "swing" || cue === "attack" || cue === "hurt" || cue === "arrow" || cue === "spellArcane" || cue === "spellFrost" || cue === "spellLightning") {
@@ -447,6 +480,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     return best ?? nav.randomCell(random, radius + 0.1) ?? center;
   }
 
+  const modelPaths = new WeakMap<Actor, string>();
+  const reskinners = new WeakMap<Actor, (path: string) => void>();
+  const onUnitOverrides = () => reskinActors();
+  window.addEventListener(UNIT_OVERRIDES_EVENT, onUnitOverrides);
+
   function spawnActor(agent: Agent, options: SpawnOptions = {}): Actor {
     const species = speciesFor({ ...agent, apprentice: options.apprentice, soldier: options.soldier });
     const object = new THREE.Group();
@@ -499,9 +537,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       });
     }
 
-    void loadModel(assetForAgent(agent))
+    const applyModel = (path: string) => {
+      modelPaths.set(actor, path);
+      void loadModel(path)
       .then((gltf) => {
-        if (actor.disposed || disposed) return;
+        if (actor.disposed || disposed || modelPaths.get(actor) !== path) return;
+        if (actor.body) {
+          tilt.remove(actor.body);
+          actor.rig?.dispose();
+          actor.rig = null;
+        }
         const prepared = prepareModel(gltf, species, species.height, random);
         const model = prepared.model;
         if (species.key === "dragon") {
@@ -509,8 +554,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
           model.position.y -= prepared.centerY;
         }
         if (isAgent || options.soldier || options.fadeIn || species.key === "bear" || species.key === "dragon" || species.key === "boar" || species.key === "colossus" || species.key === "wolf") ownMaterials(model);
-        tilt.remove(fallback);
-        disposeObject(fallback);
+        if (fallback.parent) {
+          tilt.remove(fallback);
+          disposeObject(fallback);
+        }
         tilt.add(model);
         actor.body = model;
         actor.rig = prepared.rig;
@@ -523,7 +570,19 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       .catch(() => {
         // The geometric stand-in remains if a model fails to load.
       });
+    };
+    reskinners.set(actor, applyModel);
+    applyModel(assetForAgent(agent));
     return actor;
+  }
+
+  /** Re-skins agents and villagers whose resolved model changed in the unit settings. */
+  function reskinActors() {
+    actors.forEach((actor) => {
+      if (actor.disposed || actor.kind === "pet") return;
+      const path = assetForAgent(actor);
+      if (modelPaths.get(actor) !== path) reskinners.get(actor)?.(path);
+    });
   }
 
   function applyBaseAnimation(actor: Actor) {
@@ -939,7 +998,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       spec = {
         kind: actor.apprentice ? "apprentice" : "agent",
         title: actor.name,
-        subtitle: actor.apprentice ? "Apprentice" : actor.role,
+        subtitle: `${actor.harness && actor.harness !== "opencode" ? `[${HARNESS_BADGES[actor.harness]}] ` : ""}${actor.apprentice ? "Apprentice" : actor.role}`,
         chip: ACTIVITY_LABEL[activity],
         chipTone: TONE[activity],
         selected,
@@ -1141,6 +1200,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   function celebrateSanta(actor: Actor) {
     if (!canGreet(actor) || simTime - lastSantaCelebration < 5) return;
     lastSantaCelebration = simTime;
+    emitSceneEvent("santa");
     beginGreeting(actor, "santa", simTime, camera.position, loco);
     updateLabels(actor);
     const line = callbacks.getChatter?.(actor, "santa") ?? "Ho ho ho! Merry Christmas!";
@@ -1293,12 +1353,23 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     ctx.addUpdater(new ChapelBell(ctx, (at) => ecology.scatterBirds(at)));
     // EXTRAS: modules register themselves here with ctx.addUpdater / ctx.onClick / ctx.onOutcome.
     ctx.addUpdater(new Interactions(ctx));
-    ctx.addUpdater(new Bard(ctx));
+    ctx.addUpdater(new Bard(ctx, {
+      getRealmId: callbacks.getRealmId, getBallad: callbacks.getBallad,
+      onBalladPerformed: callbacks.onBalladPerformed, onBardClick: callbacks.onBardClick,
+    }));
     ctx.addUpdater(new Graveyard(ctx, loadModel));
     ctx.addUpdater(new Rainbow(ctx));
-    ctx.addUpdater(new Fireworks(ctx));
     ctx.addUpdater(new Campfire(ctx));
     ctx.addUpdater(new Priest(ctx));
+    progression = new Progression(ctx, { root: villageRoot });
+    ctx.addUpdater(progression);
+    progression.setLevel(pendingLevel);
+    trophyHall = new TrophyHall(ctx, () => callbacks.onSelect("trophy-hall"));
+    ctx.addUpdater(trophyHall);
+    trophyHall.setTrophies(pendingTrophies);
+    starGirl = new StarGirl(ctx, () => callbacks.onStarGirlClick?.());
+    starGirl.setDashboard(prDashboard);
+    ctx.addUpdater(starGirl);
     atmosphere.addLanterns(["tavern", "gate", "well", "blacksmith"].map((name) => landmark(name)).filter((point): point is Vec2 => point !== null)
       .map((point) => ({ x: point.x, y: nav.groundAt(point.x, point.z, 0), z: point.z })));
     ready = true;
@@ -1455,9 +1526,15 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       })),
     }),
     setPlaybackSpeed: (speed) => { playbackSpeed = speed; },
+    setProgress: (level) => { pendingLevel = level; progression?.setLevel(level); },
+    setTrophies: (list) => { pendingTrophies = list; trophyHall?.setTrophies(list); },
+    setPrDashboard: (dashboard) => { prDashboard = dashboard; starGirl?.setDashboard(dashboard); },
+    announcePrs: (list) => { starGirl?.announce(list); },
     dispose: () => {
       disposed = true;
+      setSceneEventSink(null);
       cancelAnimationFrame(frame);
+      window.removeEventListener(UNIT_OVERRIDES_EVENT, onUnitOverrides);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onPointerUp);
       controls.dispose();

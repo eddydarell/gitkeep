@@ -5,6 +5,7 @@ import { CHRISTMAS_MODELS } from "../AssetRegistry";
 import { disposeObject } from "../agents/poses";
 import type { NavGrid, Vec2 } from "../nav/NavGrid";
 import { solidBoxTriangles } from "../nav/extract";
+import { setExtraBlockers } from "../nav/extraBlockers";
 
 interface DecorDeps {
   scene: THREE.Scene;
@@ -167,7 +168,7 @@ export class ChristmasDecor {
   private applyNavigation() {
     if (this.disposed) return;
     if (!this.enabled || !this.props.length) {
-      this.deps.nav.reblock(null);
+      setExtraBlockers(this.deps.nav, "christmas", null);
       return;
     }
     const parts = this.props.map((prop) => {
@@ -181,7 +182,7 @@ export class ChristmasDecor {
       merged.set(part, offset);
       offset += part.length;
     });
-    this.deps.nav.reblock(merged);
+    setExtraBlockers(this.deps.nav, "christmas", merged);
   }
 
   dispose() {
