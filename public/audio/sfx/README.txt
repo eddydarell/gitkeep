@@ -72,3 +72,22 @@ Attribution:
 
 - Girl chuckle: Sound Effect by <a href="https://pixabay.com/users/freesound_community-46691455/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">freesound_community</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">Pixabay</a>
 
+- Girl chuckle 2: Sound Effect by <a href="https://pixabay.com/users/freesound_community-46691455/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">freesound_community</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14669">Pixabay</a>
+
+
+- Banjo: Sound Effect by <a href="https://pixabay.com/users/freesound_community-46691455/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14463">freesound_community</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=14463">Pixabay</a>
+
+- Duck quack: Sound Effect by <a href="https://pixabay.com/users/iedurodrigues-27915902/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=112941">Eduardo Rodrigues</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=112941">Pixabay</a>
+
+- Duck quack 2: Sound Effect by <a href="https://pixabay.com/users/freesound_community-46691455/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=40345">freesound_community</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=40345">Pixabay</a>
+
+- Frog: Sound Effect by <a href="https://pixabay.com/users/dragon-studio-38165424/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=322956">DRAGON-STUDIO</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=322956">Pixabay</a>
+
+- Frog 2: Sound Effect by <a href="https://pixabay.com/users/u_dtw7a5lpx2-56732025/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=568831">u_dtw7a5lpx2</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=568831">Pixabay</a>
+
+- Frog ambient: Sound Effect by <a href="https://pixabay.com/users/jongmankim8596-43836666/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=210348">김종만</a> from <a href="https://pixabay.com//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=210348">Pixabay</a>
+
+- Fire crackling: Sound Effect by <a href="https://pixabay.com/users/soundreality-31074404/?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=499636">Jurij</a> from <a href="https://pixabay.com/sound-effects//?utm_source=link-attribution&utm_medium=referral&utm_campaign=music&utm_content=499636">Pixabay</a>
+
+
+-

@@ -4,6 +4,7 @@ import type { Actor } from "../actors/Actor";
 import { applyPose, disposeObject, holdAtHand, type PoseResult } from "../agents/poses";
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
+import type { GuardPool } from "./NightWatch";
 import { pickSpell, SPELLS, type SpellKind } from "./spells";
 import { progressState } from "./progressState";
 
@@ -193,11 +194,18 @@ export class Combat {
   private readonly arrowGeometry = new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4);
   private readonly arrowMaterial = new THREE.MeshBasicMaterial({ color: 0xe8dcc0 });
   private guardSerial = 0;
+  private pool: GuardPool | null = null;
+  private readonly volunteers = new Set<Actor>();
   private readonly counters = new Map<string, { at: number; target: Actor | null; phase: "none" | "rear" | "swipe"; until: number }>();
   private pack: Actor[] = [];
   private engagedAt = 0;
 
   constructor(private readonly ctx: WorldContext) {}
+
+  /** Guards on night patrol who join a fight instead of walking on. */
+  setGuardPool(pool: GuardPool | null) {
+    this.pool = pool;
+  }
 
   get engaged() {
     return this.engagedAt > 0;
@@ -244,17 +252,26 @@ export class Combat {
     const { hunters, mages } = roster;
     const raiders = grove ? this.pack.filter(liveRaider) : [];
     const total = melee + archers + hunters + mages;
+    const waiting = new Map<FightState["role"], Actor[]>();
+    (this.pool?.lend() ?? []).forEach(({ guard, role }) => waiting.set(role, [...(waiting.get(role) ?? []), guard]));
     for (let index = 0; index < total; index += 1) {
-      const id = `village-guard-${++this.guardSerial}`;
       const roster: FightState["role"] = index < melee ? "melee" : index < melee + archers ? "archer" : index < melee + archers + hunters ? "hunter" : "mage";
-      const agent: Agent = {
-        id, sessionId: id, name: roster === "hunter" ? `Dryad hunter ${this.guardSerial}` : roster === "mage" ? `Elf mage ${this.guardSerial}` : `Guard ${this.guardSerial}`,
-        role: roster === "hunter" ? "Dryad hunter" : roster === "mage" ? "Elf mage" : roster === "melee" ? "Village soldier" : "Village archer",
-        state: "idle", kind: "villager", color: roster === "melee" ? "#8192a4" : roster === "mage" ? "#9a7fd0" : "#7f9b6a",
-      };
-      const free = ctx.nav.bestCellNear(tower.x, tower.z, 0.5, 6, (cell) =>
-        Math.hypot(cell.x - tower.x, cell.z - tower.z) + (ctx.loco.occupied(cell, 0.4) ? 99 : 0)) ?? tower;
-      const guard = ctx.spawn(agent, { soldier: true, position: free, fadeIn: true });
+      const volunteer = waiting.get(roster)?.shift();
+      let guard = volunteer;
+      if (!guard) {
+        const id = `village-guard-${++this.guardSerial}`;
+        const agent: Agent = {
+          id, sessionId: id, name: roster === "hunter" ? `Dryad hunter ${this.guardSerial}` : roster === "mage" ? `Elf mage ${this.guardSerial}` : `Guard ${this.guardSerial}`,
+          role: roster === "hunter" ? "Dryad hunter" : roster === "mage" ? "Elf mage" : roster === "melee" ? "Village soldier" : "Village archer",
+          state: "idle", kind: "villager", color: roster === "melee" ? "#8192a4" : roster === "mage" ? "#9a7fd0" : "#7f9b6a",
+        };
+        const free = ctx.nav.bestCellNear(tower.x, tower.z, 0.5, 6, (cell) =>
+          Math.hypot(cell.x - tower.x, cell.z - tower.z) + (ctx.loco.occupied(cell, 0.4) ? 99 : 0)) ?? tower;
+        guard = ctx.spawn(agent, { soldier: true, position: free, fadeIn: true });
+      } else {
+        this.volunteers.add(guard);
+        ctx.loco.stop(guard);
+      }
       guard.archer = roster !== "melee";
       guard.mode = "fighting";
       guard.fight = {
@@ -272,6 +289,23 @@ export class Combat {
       if (roster === "archer") guard.fight.post = this.archerPost(index - melee);
       this.guards.push(guard);
     }
+    const unused = [...waiting.values()].flat();
+    if (unused.length) this.pool?.reclaim(unused);
+  }
+
+  /** A watch guard leaves the fight with nothing in hand and goes back to the pool. */
+  private release(guard: Actor) {
+    const fight = guard.fight;
+    [fight?.sword, fight?.shield, fight?.bow, fight?.staff].forEach((prop) => {
+      if (!prop) return;
+      prop.removeFromParent();
+      disposeObject(prop);
+    });
+    guard.fight = undefined;
+    guard.archer = false;
+    guard.faceTarget = null;
+    guard.tilt.rotation.x = 0;
+    this.ctx.loco.stop(guard);
   }
 
   private archerPost(index: number): Vec2 {
@@ -289,7 +323,15 @@ export class Combat {
     this.counters.clear();
     const { ctx } = this;
     const tower = ctx.landmark("watchtower") ?? ctx.center;
+    const returning: Actor[] = [];
     this.guards.forEach((guard) => {
+      if (this.volunteers.has(guard)) {
+        if (!guard.disposed) {
+          this.release(guard);
+          returning.push(guard);
+        }
+        return;
+      }
       if (!guard.fight) return;
       guard.fight.phase = "retreat";
       guard.fight.targetId = undefined;
@@ -301,7 +343,9 @@ export class Combat {
       const leave = () => ctx.remove(guard, { fade: 0.9 });
       if (!ctx.loco.route(guard, spot, { speed: "run", onArrive: leave })) leave();
     });
+    this.volunteers.clear();
     this.guards = [];
+    if (returning.length) this.pool?.reclaim(returning);
   }
 
   /** Called when the dragon's fire reaches someone. */

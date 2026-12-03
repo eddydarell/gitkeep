@@ -108,7 +108,9 @@ export class Campfire {
     const { ctx } = this;
     const night = ctx.phase === "night";
     this.time += delta;
+    const wasLit = this.level > 0.02;
     this.level = fireLevel(night, ctx.raining, ctx.underAttack, this.level, delta);
+    if (!wasLit && this.level > 0.02 && this.spot) ctx.sound("fire", { x: this.spot.x, z: this.spot.z });
     const flyTarget = night && !ctx.raining ? 1 : 0;
     this.flyLevel += Math.sign(flyTarget - this.flyLevel) * Math.min(Math.abs(flyTarget - this.flyLevel), delta * 0.4);
 

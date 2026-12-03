@@ -115,6 +115,9 @@ test("closed details and non-blocking errors render accessible evidence", async 
     assert.match(panel, /may be incomplete or out of date/);
     assert.match(panel, /Cache the market stall inventory/);
     assert.match(panel, />Closed/);
+    const { PrDetailView } = await vite.ssrLoadModule("/src/components/PrDetailView.tsx");
+    const closedDetail = renderToStaticMarkup(createElement(PrDetailView, { item: { ...DEMO_PRS.closed[3], role: "closed", state: "CLOSED", mergedAt: null }, demo: true, onBack: () => {} }));
+    assert.match(closedDetail, /pr-chip-bad\">Closed<\/span>/);
   } finally {
     await vite.close();
   }

@@ -224,6 +224,25 @@ export class StatsService extends EventEmitter {
         });
         return;
       }
+      case "pomodoro": {
+        const completed = event.status === "completed";
+        const focusMs = Math.max(0, event.focusMs || 0);
+        if (!completed && focusMs <= 0) return;
+        this.apply(undefined, () => {
+          const day = StatsService.day(new Date(event.endedAt || now));
+          if (focusMs > 0) {
+            global.pomodoroFocusMinutes += Math.round(focusMs / 60_000);
+            this.addDay(global.pomodoroDays, day);
+            if (!global.pomodoroKinds.includes(event.kind)) global.pomodoroKinds.push(event.kind);
+            if (event.realmId && !global.pomodoroRealms.includes(event.realmId)) global.pomodoroRealms.push(event.realmId);
+          }
+          if (completed) {
+            global.pomodoroSessions += 1;
+            if (event.withAgents) global.pomodoroAgentSessions += 1;
+          }
+        });
+        return;
+      }
       case "concurrency":
         if (event.n > global.maxConcurrentAgents) this.apply(undefined, () => { global.maxConcurrentAgents = Math.floor(event.n); });
         return;

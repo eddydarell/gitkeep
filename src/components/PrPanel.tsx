@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ExternalLink, LoaderCircle, RefreshCw, Star, X } from "lucide-react";
 import type { PrDashboard, PrDeployment, PrItem } from "../prTypes";
 import { closedStateLabel, deploymentStages, evidenceUrl, PR_TABS, relativeTime, statusChips, tabCounts, tabItems, type PrTab } from "../starGirlLogic";
+import { PrDetailView } from "./PrDetailView";
 import "./PrPanel.css";
 
 interface PrPanelProps {
@@ -70,14 +71,16 @@ export function ClosedDetails({ item }: { item: PrItem }) {
   );
 }
 
-function Row({ item, closed }: { item: PrItem; closed: boolean }) {
+function Row({ item, closed, onOpen }: { item: PrItem; closed: boolean; onOpen: (item: PrItem) => void }) {
   const chips = closed ? [] : statusChips(item);
   return (
     <li className="pr-row">
       <div className="pr-main">
-        <div className="pr-ref">{item.repo}#{item.number}<span>{item.author ? ` · ${item.author}` : ""} · {relativeTime(item.updatedAt)}</span></div>
-        <div className="pr-title">{item.title}</div>
-        {chips.length > 0 && <div className="pr-chips">{chips.map((chip) => <span key={chip.key} className={`pr-chip pr-chip-${chip.tone}`}>{chip.label}</span>)}</div>}
+        <button className="pr-main-button" onClick={() => onOpen(item)} aria-label={`${item.repo} number ${item.number}: ${item.title}. Show details`}>
+          <div className="pr-ref">{item.repo}#{item.number}<span>{item.author ? ` · ${item.author}` : ""} · {relativeTime(item.updatedAt)}</span></div>
+          <div className="pr-title">{item.title}</div>
+          {chips.length > 0 && <div className="pr-chips">{chips.map((chip) => <span key={chip.key} className={`pr-chip pr-chip-${chip.tone}`}>{chip.label}</span>)}</div>}
+        </button>
         {closed && <ClosedDetails item={item} />}
       </div>
       <a className="icon-button pr-open" href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.repo}#${item.number} on GitHub`} title="Open on GitHub"><ExternalLink size={15} /></a>
@@ -88,6 +91,7 @@ function Row({ item, closed }: { item: PrItem; closed: boolean }) {
 export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
   const [tab, setTab] = useState<PrTab>("needs");
   const [refreshing, setRefreshing] = useState(false);
+  const [selected, setSelected] = useState<PrItem | null>(null);
   const counts = tabCounts(dashboard);
   const items = tabItems(dashboard, tab);
   const error = dashboard?.error;
@@ -112,14 +116,15 @@ export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
           </button>
           <button className="icon-button" aria-label="Close pull requests" onClick={onClose}><X size={18} /></button>
         </header>
-        <div className="pr-tabs" role="tablist">
+        {selected && <div className="pr-body"><PrDetailView item={selected} demo={demo} onBack={() => setSelected(null)} /></div>}
+        {!selected && <div className="pr-tabs" role="tablist">
           {PR_TABS.map(({ key, label }) => (
             <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? "on" : ""} onClick={() => setTab(key)}>
               {label}{counts[key] > 0 && <b>{counts[key]}</b>}
             </button>
           ))}
-        </div>
-        <div className="pr-body">
+        </div>}
+        {!selected && <div className="pr-body">
           {error && (
             <div className="pr-error" role="status">
               <p>{error.code === "no-auth" ? "No GitHub sign-in yet." : error.message}</p>
@@ -133,9 +138,9 @@ export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
           ) : items.length === 0 ? (
             <div className="pr-empty"><p>{error ? "No pull requests available for this tab." : EMPTY[tab]}</p></div>
           ) : (
-            <ul className="pr-list">{items.map((item) => <Row key={item.id} item={item} closed={tab === "closed"} />)}</ul>
+            <ul className="pr-list">{items.map((item) => <Row key={item.id} item={item} closed={tab === "closed"} onOpen={setSelected} />)}</ul>
           )}
-        </div>
+        </div>}
       </section>
     </div>
   );

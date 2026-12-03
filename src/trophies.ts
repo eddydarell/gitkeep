@@ -3,7 +3,7 @@ import type { GlobalStats } from "./statsTypes.js";
 export type TrophyTier = "bronze" | "silver" | "gold" | "platinum";
 export const TIERS: readonly TrophyTier[] = ["bronze", "silver", "gold", "platinum"];
 
-export type TrophyCategory = "Agents" | "Commits" | "Sessions" | "Reviews" | "Spend" | "Village" | "Quirky" | "Harnesses";
+export type TrophyCategory = "Agents" | "Commits" | "Sessions" | "Reviews" | "Spend" | "Village" | "Quirky" | "Harnesses" | "Focus";
 
 export interface TrophyDef {
   id: string;
@@ -14,7 +14,7 @@ export interface TrophyDef {
   thresholds: readonly [number, number, number, number];
   value: (stats: GlobalStats) => number;
   /** Formats a number for display (defaults to a plain integer). */
-  unit?: "usd" | "tokens" | "days";
+  unit?: "usd" | "tokens" | "days" | "hours";
 }
 
 export interface TrophyStatus {
@@ -65,6 +65,12 @@ export const TROPHIES: readonly TrophyDef[] = [
   { id: "streak", category: "Quirky", name: "Unbroken Chain", description: "Longest streak of days", thresholds: [3, 7, 14, 30], value: (s) => longestStreak(s.activeDays), unit: "days" },
   { id: "concurrency", category: "Quirky", name: "Crowded Hall", description: "Agents at once", thresholds: [2, 3, 5, 8], value: (s) => s.maxConcurrentAgents },
   { id: "harnesses", category: "Harnesses", name: "Polyglot", description: "Different harnesses used", thresholds: [2, 3, 4, 5], value: (s) => s.harnesses.length },
+  { id: "focus-first-bell", category: "Focus", name: "First Bell", description: "Pomodoro sessions completed", thresholds: [1, 10, 50, 200], value: (s) => s.pomodoroSessions },
+  { id: "focus-deep", category: "Focus", name: "Deep Focus", description: "Hours of completed focus", thresholds: [5, 25, 50, 100], value: (s) => s.pomodoroFocusMinutes / 60, unit: "hours" },
+  { id: "focus-rhythm", category: "Focus", name: "Unbroken Rhythm", description: "Longest streak of focus days", thresholds: [3, 7, 14, 30], value: (s) => longestStreak(s.pomodoroDays), unit: "days" },
+  { id: "focus-chronicler", category: "Focus", name: "Chronicler", description: "Different session types focused on", thresholds: [2, 3, 4, 6], value: (s) => s.pomodoroKinds.length },
+  { id: "focus-party", category: "Focus", name: "Party Focus", description: "Focus sessions with agents at work", thresholds: [1, 10, 40, 150], value: (s) => s.pomodoroAgentSessions },
+  { id: "focus-keeper", category: "Focus", name: "Village Keeper", description: "Realms you have focused in", thresholds: [2, 3, 5, 8], value: (s) => s.pomodoroRealms.length },
 ];
 
 export function evaluateTrophy(def: TrophyDef, stats: GlobalStats): TrophyStatus {

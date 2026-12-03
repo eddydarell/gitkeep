@@ -78,7 +78,7 @@ export function updateGreeting(actor: Actor, now: number): GreetUpdate {
 const direction = new THREE.Vector3();
 const facing = new THREE.Quaternion();
 
-function aimArm(rig: AnimRig, side: "left" | "right", upper: [number, number, number], fore: [number, number, number], weight: number) {
+export function aimArm(rig: AnimRig, side: "left" | "right", upper: [number, number, number], fore: [number, number, number], weight: number) {
   const arm = rig.bone(`${side}arm`);
   const forearm = rig.bone(`${side}forearm`);
   const hand = rig.bone(`${side}hand`);

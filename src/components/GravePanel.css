@@ -1,0 +1,15 @@
+.grave-modal { width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; }
+.grave-emblem { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.grave-body { overflow: auto; padding: 14px 22px 8px; display: grid; gap: 14px; }
+.grave-summary { margin: 0; line-height: 1.55; font-size: 13.5px; }
+.grave-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.grave-facts div { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-2); min-width: 0; }
+.grave-facts dt { font: 500 10px var(--font-mono); letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.grave-facts dd { margin: 2px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.grave-body h3 { margin: 0 0 6px; font: 600 11px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.grave-tokens > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.grave-tokens span { display: grid; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border); font: 600 14px var(--font-mono); }
+.grave-tokens small { font: 500 9.5px var(--font-mono); letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.grave-trail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.grave-trail li { display: flex; gap: 10px; font-size: 12px; color: var(--muted); }
+.grave-trail time { font: 11px var(--font-mono); color: var(--dim); flex-shrink: 0; }

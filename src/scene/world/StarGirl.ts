@@ -101,10 +101,8 @@ export class StarGirl {
     const news = this.queue.take(now);
     if (news) {
       this.speak(actor, news.text, now);
-      if (news.attention) {
-        actor.object.getWorldPosition(this.at);
-        ctx.sound("girlChuckle", { x: this.at.x, z: this.at.z });
-      }
+      actor.object.getWorldPosition(this.at);
+      ctx.sound("girlChuckle", { x: this.at.x, z: this.at.z });
       this.nextAmbient = Math.max(this.nextAmbient, now + 30);
       return;
     }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import type { UsageSummary, UsageTotals } from "../types";
 import { formatDelta, formatTokens, formatUsd, totalTokens, type CostRollup } from "../format";
@@ -9,6 +9,7 @@ interface CostPanelProps {
   sessions: CostRollup;
   usage?: UsageSummary;
   compact?: boolean;
+  lead?: ReactNode;
 }
 
 interface Figures {
@@ -30,7 +31,7 @@ function figuresFor(scope: Scope, sessions: CostRollup, usage?: UsageSummary): F
 }
 
 /** Reported (from OpenCode) and estimated (tokens × model price) cost side by side. */
-export function CostPanel({ sessions, usage, compact }: CostPanelProps) {
+export function CostPanel({ sessions, usage, compact, lead }: CostPanelProps) {
   const [scope, setScope] = useState<Scope>("sessions");
   const figures = figuresFor(scope, sessions, usage);
   const both = figures.reported !== undefined && figures.estimated !== undefined;
@@ -38,35 +39,35 @@ export function CostPanel({ sessions, usage, compact }: CostPanelProps) {
   const gap = both ? figures.estimated! - figures.reported! : 0;
   return (
     <div className={`cost-panel ${compact ? "compact" : ""}`}>
-      <div className="cost-head">
-        <span className="micro-label">COST</span>
+      <div className="stat-grid">
+        {lead}
+        <div className="stat cost-figure reported">
+          <span className="micro-label">REPORTED</span>
+          <strong>{formatUsd(figures.reported)}</strong>
+          <small>by OpenCode</small>
+        </div>
+        <div className="stat cost-figure estimated">
+          <span className="micro-label">ESTIMATED</span>
+          <strong>{formatUsd(figures.estimated)}</strong>
+          <small>tokens × price</small>
+        </div>
+      </div>
+      <div className="cost-foot">
         <div className="segmented" role="tablist" aria-label="Cost scope">
           {([["sessions", "Live"], ["today", "Today"], ["all", "Tracked"]] as Array<[Scope, string]>).map(([key, label]) => (
             <button key={key} role="tab" aria-selected={scope === key} className={scope === key ? "on" : ""} onClick={() => setScope(key)}>{label}</button>
           ))}
         </div>
-      </div>
-      <div className="cost-compare">
-        <div className="cost-figure reported">
-          <span>Reported</span>
-          <strong>{formatUsd(figures.reported)}</strong>
-          <small>by OpenCode</small>
+        <div className={`cost-delta ${gap > 0 ? "up" : gap < 0 ? "down" : ""}`}>
+          {both ? <>Δ {formatDelta(figures.reported!, figures.estimated!)}</> : <>Δ needs both figures</>}
         </div>
-        <div className="cost-figure estimated">
-          <span>Estimated</span>
-          <strong>{formatUsd(figures.estimated)}</strong>
-          <small>tokens × price</small>
+        <div className="token-strip" title="Input · Output · Reasoning · Cache read · Cache write">
+          <span><i className="dot in" />{formatTokens(tokens.input)}<small>in</small></span>
+          <span><i className="dot out" />{formatTokens(tokens.output)}<small>out</small></span>
+          <span><i className="dot reason" />{formatTokens(tokens.reasoning)}<small>think</small></span>
+          <span><i className="dot cache" />{formatTokens(tokens.cacheRead + tokens.cacheWrite)}<small>cache</small></span>
+          <span className="token-total">{formatTokens(totalTokens(tokens))}<small>total</small></span>
         </div>
-      </div>
-      <div className={`cost-delta ${gap > 0 ? "up" : gap < 0 ? "down" : ""}`}>
-        {both ? <>Δ {formatDelta(figures.reported!, figures.estimated!)}</> : <>Δ needs both figures</>}
-      </div>
-      <div className="token-strip" title="Input · Output · Reasoning · Cache read · Cache write">
-        <span><i className="dot in" />{formatTokens(tokens.input)}<small>in</small></span>
-        <span><i className="dot out" />{formatTokens(tokens.output)}<small>out</small></span>
-        <span><i className="dot reason" />{formatTokens(tokens.reasoning)}<small>think</small></span>
-        <span><i className="dot cache" />{formatTokens(tokens.cacheRead + tokens.cacheWrite)}<small>cache</small></span>
-        <span className="token-total">{formatTokens(totalTokens(tokens))}<small>total</small></span>
       </div>
       {!compact && (
         <p className="cost-note">

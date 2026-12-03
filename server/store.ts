@@ -16,12 +16,16 @@ interface StoreData {
   usage: UsageStoreData;
   prSeen: string[];
   prDeploymentMilestones: DeploymentMilestone[];
+  /** Connector on/off choices made in the interface, by connector id. */
+  connectors: Record<string, boolean>;
+  /** Dismissed signal keys and the revision that was dismissed. No titles or bodies. */
+  signalDismissed: Record<string, string>;
   ballad: { model?: string; lastPerformance: Record<string, number> };
 }
 
 const directory = join(homedir(), ".gitkeep");
 const storePath = join(directory, "gitkeep.json");
-const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prDeploymentMilestones: [], ballad: { lastPerformance: {} } };
+const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prDeploymentMilestones: [], connectors: {}, signalDismissed: {}, ballad: { lastPerformance: {} } };
 let data: StoreData | null = null;
 let writeQueue = Promise.resolve();
 
@@ -48,6 +52,8 @@ export async function readStore(): Promise<StoreData> {
     data.harnesses ??= {};
     data.prSeen ??= [];
     if (!Array.isArray(data.prDeploymentMilestones)) data.prDeploymentMilestones = [];
+    data.connectors ??= {};
+    data.signalDismissed ??= {};
     data.ballad ??= { lastPerformance: {} };
     data.ballad.lastPerformance ??= {};
     data.usage ??= { sessions: {}, daily: {} };

@@ -13,7 +13,7 @@ export interface HallTrophy {
 export const TIER_COLOR: Record<TrophyTier, number> = { bronze: 0xcd7f32, silver: 0xc4ccd4, gold: 0xffc83d, platinum: 0xbfeaff };
 
 export const CATEGORY_COLOR: Record<TrophyCategory, number> = {
-  Agents: 0x2f4f8c, Commits: 0x3d7a4a, Sessions: 0x6a4a8c, Reviews: 0x8c2f2f, Spend: 0xc79a2a, Village: 0x2f7f86, Quirky: 0xb5602f, Harnesses: 0x5a6670,
+  Agents: 0x2f4f8c, Commits: 0x3d7a4a, Sessions: 0x6a4a8c, Reviews: 0x8c2f2f, Spend: 0xc79a2a, Village: 0x2f7f86, Quirky: 0xb5602f, Harnesses: 0x5a6670, Focus: 0xd4543a,
 };
 
 type Shape = "cup" | "medal" | "gem" | "star";
@@ -280,6 +280,11 @@ export class TrophyHall {
     this.spinners.forEach((trophy) => {
       trophy.rotation.y = now * 0.8 + trophy.userData.phase;
     });
+  }
+
+  /** Where the dais stands, if it found room. */
+  get position() {
+    return this.spot;
   }
 
   get entries() {

@@ -7,6 +7,7 @@ import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
 import { graveSites } from "./graves";
 import { emitSceneEvent } from "./progressState";
+import { GRAVE_RECORDS_KEY, chooseSlot, isExpired, legacyRecords, parseGraveRecords, pruneGraves, recordFromAgent, type GraveRecord } from "./graveRecords";
 
 export const MAX_GRAVES = 8;
 export const GRAVE_KEY = "gitkeep-graves";
@@ -37,7 +38,15 @@ interface Stone {
   group: THREE.Group;
   born: number;
   slot: number;
+  record: GraveRecord;
+  /** Sim time at which the stone began to sink away. */
+  fading?: number;
 }
+
+const CHECK_EVERY_MS = 15_000;
+const FADE_SECONDS = 1.6;
+const HIT_AREA = new THREE.CylinderGeometry(0.55, 0.55, 1.2, 8);
+const HIT_MATERIAL = new THREE.MeshBasicMaterial({ visible: false });
 
 const GRANITE = new THREE.MeshStandardMaterial({ color: 0x8b8d90, roughness: 0.95 });
 const DARK = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 1 });
@@ -116,30 +125,40 @@ function buildStone(random: () => number, marker?: THREE.Object3D | null): THREE
   return group;
 }
 
-/** A small graveyard by the chapel that remembers failed agent runs. */
+/** A small graveyard by the chapel that remembers failed agent runs for a day. Click a stone to read what happened. */
 export class Graveyard {
   private stones: Stone[] = [];
   private loaded = false;
   private villageId = "default";
-  private added = 0;
+  private serial = 0;
+  private lastCheck = 0;
   private readonly at = new THREE.Vector3();
 
   private marker: THREE.Object3D | null = null;
 
-  constructor(private readonly ctx: WorldContext, load?: (path: string) => Promise<GLTF>) {
+  constructor(private readonly ctx: WorldContext, load?: (path: string) => Promise<GLTF>, private readonly onOpen?: (record: GraveRecord) => void) {
     ctx.onOutcome((outcome, _at, agent) => this.onOutcome(outcome, agent));
+    ctx.onClick((click) => {
+      const id = click.entityId;
+      if (!id?.startsWith("grave:")) return false;
+      const stone = this.stones.find((item) => item.record.id === id.slice(6) && item.fading === undefined);
+      if (!stone) return false;
+      this.onOpen?.(stone.record);
+      return true;
+    });
     void load?.(GRAVE_MODEL).then((gltf) => {
       this.marker = gltf.scene;
       this.stones.forEach((stone) => {
         [...stone.group.children].forEach((child) => stone.group.remove(child));
         buildStone(() => this.ctx.random(), this.marker).children.forEach((child) => stone.group.add(child));
+        stone.group.add(this.hitArea());
       });
     }).catch(() => undefined);
   }
 
-  private read(): Record<string, number> {
+  private readAll(): Record<string, GraveRecord[]> {
     try {
-      return parseGraveStore(globalThis.localStorage?.getItem(GRAVE_KEY));
+      return parseGraveRecords(globalThis.localStorage?.getItem(GRAVE_RECORDS_KEY));
     } catch {
       return {};
     }
@@ -147,11 +166,26 @@ export class Graveyard {
 
   private write() {
     try {
-      const store = this.read();
-      store[this.villageId] = graveCount(this.added, 0);
-      globalThis.localStorage?.setItem(GRAVE_KEY, JSON.stringify(store));
+      const store = this.readAll();
+      store[this.villageId] = this.stones.filter((stone) => stone.fading === undefined).map((stone) => stone.record);
+      globalThis.localStorage?.setItem(GRAVE_RECORDS_KEY, JSON.stringify(store));
     } catch {
       /* storage unavailable */
+    }
+  }
+
+  /** Counts kept by earlier versions become stones of their own, which then also last a day. */
+  private legacyCount(villageId: string): number {
+    try {
+      const store = parseGraveStore(globalThis.localStorage?.getItem(GRAVE_KEY));
+      const count = store[villageId] ?? 0;
+      if (count > 0) {
+        store[villageId] = 0;
+        globalThis.localStorage?.setItem(GRAVE_KEY, JSON.stringify(store));
+      }
+      return count;
+    } catch {
+      return 0;
     }
   }
 
@@ -159,19 +193,31 @@ export class Graveyard {
     if (this.loaded) return;
     this.loaded = true;
     this.villageId = villageId;
-    this.added = Math.max(0, Math.floor(this.read()[villageId] ?? 0));
-    const standing = graveCount(this.added, 0);
-    const first = this.added - standing;
-    for (let index = 0; index < standing; index += 1) this.place(first + index, false);
+    const now = Date.now();
+    const stored = this.readAll()[villageId];
+    const records = pruneGraves(stored ?? [], now);
+    if (stored === undefined) records.push(...legacyRecords(villageId, this.legacyCount(villageId), now, MAX_GRAVES));
+    records.slice(-MAX_GRAVES).forEach((record) => this.place(record, false));
+    this.write();
   }
 
   private onOutcome(outcome: "success" | "failure", agent: Agent) {
     this.load(agent.villageId ?? "default");
     if (outcome !== "failure") return;
     emitSceneEvent("grave");
-    this.place(this.added, true);
-    this.added += 1;
+    const now = Date.now();
+    const standing = this.stones.filter((stone) => stone.fading === undefined).map((stone) => stone.record);
+    const { slot, evict } = chooseSlot(standing, MAX_GRAVES);
+    if (evict) this.dismiss(this.stones.find((stone) => stone.record.id === evict.id));
+    this.serial += 1;
+    this.place(recordFromAgent(agent, slot, now, this.serial), true);
     this.write();
+  }
+
+  private hitArea() {
+    const hit = new THREE.Mesh(HIT_AREA, HIT_MATERIAL);
+    hit.position.y = 0.55;
+    return hit;
   }
 
   private slotPosition(slot: number): Vec2 | null {
@@ -194,21 +240,23 @@ export class Graveyard {
     });
   }
 
-  private place(serial: number, animate: boolean) {
+  private place(record: GraveRecord, animate: boolean) {
     const { ctx } = this;
-    const slot = serial % MAX_GRAVES;
-    const old = this.stones.find((stone) => stone.slot === slot);
+    const old = this.stones.find((stone) => stone.slot === record.slot);
     if (old) this.removeStone(old);
-    const spot = this.slotPosition(slot);
+    const spot = this.slotPosition(record.slot);
     if (!spot) return;
     const group = buildStone(() => ctx.random(), this.marker);
+    group.add(this.hitArea());
+    group.userData.entityId = `grave:${record.id}`;
     group.position.set(spot.x, ctx.worldHeight(spot.x, spot.z, 0), spot.z);
     group.rotation.y = Math.atan2(ctx.center.x - spot.x, ctx.center.z - spot.z) + (ctx.random() - 0.5) * 0.5;
     group.rotation.z = (ctx.random() - 0.5) * 0.12;
     group.rotation.x = (ctx.random() - 0.5) * 0.08;
     group.scale.setScalar(animate ? 0.01 : 1);
     ctx.scene.add(group);
-    this.stones.push({ group, born: animate ? ctx.now() : -Infinity, slot });
+    ctx.setClickable(group, true);
+    this.stones.push({ group, born: animate ? ctx.now() : -Infinity, slot: record.slot, record });
     graveSites.push({ x: spot.x, z: spot.z });
     if (animate) {
       this.at.set(spot.x, group.position.y + 0.2, spot.z);
@@ -217,7 +265,17 @@ export class Graveyard {
     }
   }
 
+  /** Starts a stone's fade; it is removed when it has sunk. */
+  private dismiss(stone: Stone | undefined) {
+    if (!stone || stone.fading !== undefined) return;
+    stone.fading = this.ctx.now();
+    this.ctx.setClickable(stone.group, false);
+    this.at.set(stone.group.position.x, stone.group.position.y + 0.4, stone.group.position.z);
+    this.ctx.smoke.burst(this.at, 6, { spread: 0.9, life: 1.2, size: 0.3, color: 0xcfcfd6, velocity: new THREE.Vector3(0, 0.5, 0) });
+  }
+
   private removeStone(stone: Stone) {
+    this.ctx.setClickable(stone.group, false);
     stone.group.removeFromParent();
     const index = graveSites.findIndex((site) => site.x === stone.group.position.x && site.z === stone.group.position.z);
     if (index >= 0) graveSites.splice(index, 1);
@@ -233,7 +291,26 @@ export class Graveyard {
         }
       }
     }
-    this.stones.forEach((stone) => {
+    const wall = Date.now();
+    if (this.loaded && wall - this.lastCheck > CHECK_EVERY_MS) {
+      this.lastCheck = wall;
+      const expired = this.stones.filter((stone) => stone.fading === undefined && isExpired(stone.record, wall));
+      if (expired.length) {
+        expired.forEach((stone) => this.dismiss(stone));
+        this.write();
+      }
+    }
+    [...this.stones].forEach((stone) => {
+      if (stone.fading !== undefined) {
+        const t = (now - stone.fading) / FADE_SECONDS;
+        if (t >= 1) {
+          this.removeStone(stone);
+          return;
+        }
+        stone.group.scale.setScalar(Math.max(0.01, 1 - t * t));
+        stone.group.position.y -= 0.004;
+        return;
+      }
       const t = (now - stone.born) / 1.2;
       if (t >= 1 || !Number.isFinite(t)) return;
       stone.group.scale.setScalar(1 - Math.pow(1 - Math.max(0.01, t), 3));

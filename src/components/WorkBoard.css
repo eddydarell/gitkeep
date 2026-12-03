@@ -1,0 +1,9 @@
+.work-stale { opacity: 0.62; }
+.work-row .icon-button { align-self: center; }
+.work-connector { align-items: center; }
+.work-problems { margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, #e3b75f 55%, transparent); background: color-mix(in srgb, #e3b75f 10%, transparent); color: var(--fg); font-size: 12.5px; }
+.work-problems p { margin: 2px 0; overflow-wrap: anywhere; }
+.work-setup { text-align: left; justify-items: stretch; }
+.work-setup pre { margin: 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font: 11px/1.5 var(--font-mono); overflow-x: auto; color: var(--fg); }
+.work-launch .level-chip { margin-left: 2px; }
+.work-launch.has-work { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }

@@ -76,6 +76,8 @@ export interface Actor extends Agent {
   fight?: FightState;
   /** Set while the character is waving back at a click (or Santa is celebrating). */
   greet?: GreetState;
+  /** Runs every frame after the animation mixer, to pose bones by hand (the priestess singing and dancing). */
+  extraPose?: (now: number) => void;
   displayCost?: number;
   agentBehavior?: string;
   oneShotUntil?: number;

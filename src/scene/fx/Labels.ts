@@ -72,15 +72,15 @@ export class Labels {
   }
 
   /** Shows a speech bubble above a character for a few seconds; the name tag stays visible while it is up. */
-  say(id: string, text: string, ms = 4200) {
+  say(id: string, text: string, ms = 4200, maxChars = 150) {
     const entry = this.entries.get(id);
     if (!entry) return;
     window.clearTimeout(entry.bubbleTimer);
     entry.bubble?.remove();
     const bubble = document.createElement("div");
-    bubble.className = "label-bubble";
+    bubble.className = text.includes("\n") ? "label-bubble lyrics" : "label-bubble";
     bubble.setAttribute("role", "status");
-    bubble.textContent = text.length > 150 ? `${text.slice(0, 149)}…` : text;
+    bubble.textContent = text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
     entry.element.appendChild(bubble);
     entry.bubble = bubble;
     entry.bubbleUntil = performance.now() + ms;

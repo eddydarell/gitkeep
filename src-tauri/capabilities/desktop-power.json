@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop-power",
+  "description": "Allow the local Gitkeep window to read its power source, with no other native APIs.",
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:4174/*"] },
+  "permissions": ["allow-power-source"]
+}
