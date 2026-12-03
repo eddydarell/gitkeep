@@ -45,7 +45,31 @@ export function demoDashboard(): PrDashboard {
     pr(104, "acme/api", "Bump express", "authored", { reviewDecision: "APPROVED" }),
   ];
   const reviewRequests = [pr(201, "acme/web", "Redesign settings page", "review-requested")];
-  const merged = [pr(90, "acme/api", "Add health endpoint", "merged")];
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const merged = [pr(90, "acme/api", "Add health endpoint", "merged", {
+    state: "MERGED", createdAt: ago(120), closedAt: ago(90), mergedAt: ago(90), mergedBy: "mira", baseRefName: "main", mergeCommitOid: "a1b2c3d4e5f6", involvement: ["author"],
+    deployments: (["dev", "qa", "prd"] as const).map((environment, index) => ({ environment, status: "deployed" as const, description: `A successful ${environment.toUpperCase()} deployment contained this merge commit (historical evidence).`, url: `https://github.com/acme/api/actions/runs/${100 + index}`, updatedAt: ago(80 - index * 10), source: "Demo workflow", version: "a1b2c3d4e5f6" })),
+  })];
+  const awaitingQa = pr(89, "acme/web", "Improve settings search", "merged", {
+    state: "MERGED", createdAt: ago(130), closedAt: ago(89), mergedAt: ago(89), mergedBy: "you", baseRefName: "main", mergeCommitOid: "b2c3d4e5f6a1", involvement: ["reviewer"],
+    deployments: [
+      { environment: "dev", status: "deployed", description: "A successful DEV deployment contained this merge commit (historical evidence).", url: "https://github.com/acme/web/actions/runs/201", updatedAt: ago(80) },
+      { environment: "qa", status: "pending", description: "QA promotion is awaiting approval.", url: "https://github.com/acme/web/actions/runs/202", updatedAt: ago(70), source: "Demo workflow" },
+      { environment: "prd", status: "unknown", description: "No production deployment evidence available.", url: null, updatedAt: null },
+    ],
+  });
+  const failedPromotion = pr(88, "acme/village", "Improve patrol scheduling", "merged", {
+    state: "MERGED", createdAt: ago(140), closedAt: ago(88), mergedAt: ago(88), mergedBy: "mira", baseRefName: "main", mergeCommitOid: "c3d4e5f6a1b2", involvement: ["author", "assignee"],
+    deployments: [
+      { environment: "dev", status: "deployed", description: "A successful DEV deployment contained this merge commit (historical evidence).", url: "https://github.com/acme/village/actions/runs/301", updatedAt: ago(80) },
+      { environment: "qa", status: "failed", description: "QA promotion failed.", url: "https://github.com/acme/village/actions/runs/302", updatedAt: ago(70), source: "Demo workflow" },
+      { environment: "prd", status: "unknown", description: "No production deployment evidence available.", url: null, updatedAt: null },
+    ],
+  });
+  const closedUnmerged = pr(87, "acme/web", "Explore a different settings layout", "closed", {
+    state: "CLOSED", createdAt: ago(150), closedAt: ago(87), mergedAt: null, baseRefName: "main", mergeCommitOid: null, involvement: ["participant"],
+    deployments: (["dev", "qa", "prd"] as const).map((environment) => ({ environment, status: "not-applicable" as const, description: "Closed without merging.", url: null, updatedAt: null })),
+  });
   const all = [...reviewRequests, ...mine];
   return {
     viewer: { login: "you" },
@@ -57,6 +81,8 @@ export function demoDashboard(): PrDashboard {
     reviewRequests,
     reviewed: [],
     merged,
+    closed: [...merged, awaitingQa, failedPromotion, closedUnmerged],
+    closedWindowDays: 30,
   };
 }
 

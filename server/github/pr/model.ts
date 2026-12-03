@@ -1,7 +1,7 @@
 export type Mergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 export type ReviewDecision = "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
 export type RollupState = "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED" | null;
-export type PrRole = "authored" | "review-requested" | "reviewed" | "merged";
+export type PrRole = "authored" | "review-requested" | "reviewed" | "merged" | "closed";
 
 export interface PrThreadComment {
   author: string | null;
@@ -18,6 +18,17 @@ export interface PrFlags {
   readyToMerge: boolean;
   unresolvedThreads: boolean;
   needsMyReview: boolean;
+}
+
+export type DeploymentEnvironment = "dev" | "qa" | "prd";
+export interface PrDeployment {
+  environment: DeploymentEnvironment;
+  status: "deployed" | "pending" | "running" | "failed" | "unknown" | "not-applicable";
+  description: string;
+  url: string | null;
+  updatedAt: string | null;
+  version?: string | null;
+  source?: string;
 }
 
 export interface PrItem {
@@ -44,6 +55,14 @@ export interface PrItem {
   /** Who asked me to review, and when. Only for review-requested items. */
   requestedBy: { login: string | null; at: string } | null;
   mergedAt: string | null;
+  state?: "OPEN" | "CLOSED" | "MERGED";
+  createdAt?: string | null;
+  closedAt?: string | null;
+  mergedBy?: string | null;
+  mergeCommitOid?: string | null;
+  baseRefName?: string | null;
+  involvement?: ("author" | "reviewer" | "assignee" | "participant")[];
+  deployments?: PrDeployment[];
   flags: PrFlags;
 }
 
@@ -68,6 +87,9 @@ export interface PrDashboard {
   reviewRequests: PrItem[];
   reviewed: PrItem[];
   merged: PrItem[];
+  closed: PrItem[];
+  closedWindowDays?: number;
+  closedTruncated?: boolean;
   error?: PrDashboardError;
 }
 
@@ -98,5 +120,6 @@ export const emptyDashboard = (error?: PrDashboardError, viewer: PrViewer | null
   reviewRequests: [],
   reviewed: [],
   merged: [],
+  closed: [],
   ...(error ? { error } : {}),
 });
