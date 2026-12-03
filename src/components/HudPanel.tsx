@@ -12,10 +12,11 @@ interface HudPanelProps {
   className?: string;
   children: ReactNode;
   actions?: ReactNode;
+  center?: ReactNode;
 }
 
 /** A floating glass panel that folds vertically down to its header so the village stays in view. */
-export function HudPanel({ title, eyebrow, side, collapsed, onToggle, icon, badge, className = "", children, actions }: HudPanelProps) {
+export function HudPanel({ title, eyebrow, side, collapsed, onToggle, icon, badge, className = "", children, actions, center }: HudPanelProps) {
   // Panels hang from the top on the sides and sit on the bottom edge below, so they fold towards their anchor.
   const foldsUp = side !== "bottom";
   const Chevron = collapsed === foldsUp ? ChevronDown : ChevronUp;
@@ -27,6 +28,7 @@ export function HudPanel({ title, eyebrow, side, collapsed, onToggle, icon, badg
           {eyebrow && <span className="micro-label">{eyebrow}</span>}
           <h2>{title}</h2>
         </div>
+        {center && <div className="hud-panel-center">{center}</div>}
         {badge !== undefined && badge !== null && <em className="hud-badge">{badge}</em>}
         {actions}
         <button className="hud-collapse" onClick={onToggle} aria-expanded={!collapsed} aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`} title={`${collapsed ? "Expand" : "Collapse"} ${title}`}>

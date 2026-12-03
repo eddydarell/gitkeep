@@ -9,6 +9,7 @@ const models = {
   mage: "/models/gnome-mage-base.glb",
   bard: "/models/bard.glb",
   starGirl: "/models/choral-star-girl-base.glb",
+  priestess: "/models/oracle-priestess-base.glb",
   blacksmith: "/models/black-smith-base.glb",
   knight: "/models/broad-knight-base.glb",
   scribe: "/models/hooded-staff-acolyte-base.glb",
@@ -60,6 +61,9 @@ export const SCORCHED_TREE_MODEL = "/models/scorched-tree-e927a3.glb";
 /** The willow that opens the repository's git history. */
 export const WILLOW_MODEL = "/models/weeping-willow-55e38c.glb";
 
+/** The lyre beside the town hall; clicking it opens Spotify. */
+export const LYRE_MODEL = "/models/lyre-1ba859.glb";
+
 export const GIFT_MODEL = "/models/gift.glb";
 
 export const CHRISTMAS_MODELS = {
@@ -100,6 +104,7 @@ export function assetForAgent(agent: Agent): string {
     return agent.id.includes("cluck") ? models.cyclops : agent.id.includes("marmalade") ? models.goblin : models.troll;
   }
   if (agent.kind === "villager" && agent.role === "Choral star girl") return models.starGirl;
+  if (agent.kind === "villager" && agent.role === "Oracle priestess") return models.priestess;
   if (agent.kind === "villager") return resolveModel(villagerSlot(agent));
   const slot = agentSlot(agent);
   if (slot === "agent.other" && !getOverrides()[slot]) return catalogEntry(otherAgentModel(agent.role))!.file;

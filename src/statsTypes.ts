@@ -23,6 +23,18 @@ export interface GlobalStats {
   nightDays: string[];
   /** Local weekend days with activity. */
   weekendDays: string[];
+  /** Pomodoro sessions that ran every phase. */
+  pomodoroSessions: number;
+  /** Minutes in focus phases that ran to the end, from any session. */
+  pomodoroFocusMinutes: number;
+  /** Local days with at least one completed focus phase. */
+  pomodoroDays: string[];
+  /** Session types (work, study, ...) with completed focus time. */
+  pomodoroKinds: string[];
+  /** Completed sessions that ran while coding agents were present. */
+  pomodoroAgentSessions: number;
+  /** Realm ids that have had completed focus time. */
+  pomodoroRealms: string[];
 }
 
 export interface RealmCounters {
@@ -49,6 +61,7 @@ export const emptyGlobalStats = (): GlobalStats => ({
   agentsSpawned: 0, sessionsCompleted: 0, commitsByMe: 0, prsMerged: 0, reviewsGiven: 0, tokens: 0, spendUsd: 0,
   raidsRepelled: 0, dragonsSlain: 0, santaCaught: 0, graves: 0, maxConcurrentAgents: 0,
   harnesses: [], activeDays: [], nightDays: [], weekendDays: [],
+  pomodoroSessions: 0, pomodoroFocusMinutes: 0, pomodoroDays: [], pomodoroKinds: [], pomodoroAgentSessions: 0, pomodoroRealms: [],
 });
 
 export const emptyRealmCounters = (): RealmCounters => ({

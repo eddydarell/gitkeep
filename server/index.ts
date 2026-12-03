@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { platform } from "node:os";
@@ -18,8 +19,12 @@ import { assignAgentNames, pickAgentName } from "./names.js";
 import { collectRepoFacts } from "./facts.js";
 import { PrPoller } from "./github/pr/poller.js";
 import { registerPrRoutes, onPrEvents } from "./github/pr/routes.js";
+import { ConnectorManager } from "./mcp/manager.js";
+import { registerSignalRoutes, onSignalEvents } from "./mcp/routes.js";
 import { registerBalladRoutes } from "./ballad/routes.js";
 import { createStatsService, registerStatsRoutes, onStatsEvents, type StatsService } from "./stats/index.js";
+import { registerSpotifyRoutes } from "./spotify/routes.js";
+import { createPomodoroStore, registerPomodoroRoutes } from "./pomodoro/routes.js";
 
 const execFileAsync = promisify(execFile);
 const app = express();
@@ -386,7 +391,7 @@ app.get("/api/events", (_req, res) => {
   res.on("close", () => clients.delete(res));
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, mode: currentMode }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, service: "gitkeep", protocol: 1, pid: process.pid, mode: currentMode }));
 
 app.get("/api/setup", async (_req, res) => {
   setup = { ...setup, gh: await checkGh(), harnesses: await harnessInfos() };
@@ -612,6 +617,71 @@ app.get("/api/repositories/:id/git-log", async (req, res) => {
   }
 });
 
+const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
+const MAX_FILES = 300;
+const MAX_PATCH = 120_000;
+
+interface CommitFile { path: string; status: string; additions: number; deletions: number; binary: boolean }
+
+/** Files a commit changed (against its first parent for merges), with line counts. */
+async function commitFiles(cwd: string, hash: string): Promise<CommitFile[]> {
+  const base = ["show", "-m", "--first-parent", "--no-renames", "--format=", "-z"];
+  const [stats, statuses] = await Promise.all([
+    execFileAsync("git", [...base, "--numstat", hash], { cwd, timeout: 10000, maxBuffer: 8_000_000 }),
+    execFileAsync("git", [...base, "--name-status", hash], { cwd, timeout: 10000, maxBuffer: 8_000_000 }),
+  ]);
+  const status = new Map<string, string>();
+  const parts = statuses.stdout.split("\0").filter((part) => part.length);
+  for (let index = 0; index + 1 < parts.length; index += 2) status.set(parts[index + 1], parts[index]);
+  return stats.stdout.split("\0").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).flatMap((entry) => {
+    const [added, deleted, ...rest] = entry.split("\t");
+    const path = rest.join("\t");
+    if (!path) return [];
+    const binary = added === "-";
+    return [{ path, status: status.get(path) ?? "M", additions: binary ? 0 : Number(added) || 0, deletions: binary ? 0 : Number(deleted) || 0, binary }];
+  });
+}
+
+app.get("/api/repositories/:id/commits/:hash", async (req, res) => {
+  const village = (await readStore()).villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  if (!COMMIT_HASH.test(req.params.hash)) return res.status(400).json({ error: "Not a commit id" });
+  try {
+    const meta = await execFileAsync("git", ["show", "-s", "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%cn%x1f%cI%x1f%D%x1f%B", req.params.hash], { cwd: village.path, timeout: 10000, maxBuffer: 2_000_000 });
+    const [hash, parents, author, date, committer, committedAt, refs, ...message] = meta.stdout.replace(/\n$/, "").split("\x1f");
+    const lines = message.join("\x1f").replace(/\s+$/, "").split("\n");
+    const all = await commitFiles(village.path, hash);
+    res.json({
+      commit: {
+        hash, parents: parents ? parents.split(" ").filter(Boolean) : [], author, date, committer, committedAt,
+        refs: refs ? refs.split(", ").filter(Boolean) : [], subject: lines[0] ?? "", body: lines.slice(1).join("\n").replace(/^\n+/, "").slice(0, 8000),
+      },
+      files: all.slice(0, MAX_FILES),
+      totals: { files: all.length, additions: all.reduce((sum, file) => sum + file.additions, 0), deletions: all.reduce((sum, file) => sum + file.deletions, 0) },
+      truncated: all.length > MAX_FILES,
+    });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    res.status(400).json({ error: detail.stderr?.trim() || "Could not read that commit" });
+  }
+});
+
+app.get("/api/repositories/:id/commits/:hash/diff", async (req, res) => {
+  const village = (await readStore()).villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  const path = typeof req.query.path === "string" ? req.query.path : "";
+  if (!COMMIT_HASH.test(req.params.hash) || !path) return res.status(400).json({ error: "Give a commit and a file path" });
+  try {
+    const files = await commitFiles(village.path, req.params.hash);
+    if (!files.some((file) => file.path === path)) return res.status(404).json({ error: "That file is not part of this commit" });
+    const { stdout } = await execFileAsync("git", ["show", "-m", "--first-parent", "--no-renames", "--no-color", "--format=", req.params.hash, "--", path], { cwd: village.path, timeout: 10000, maxBuffer: 4_000_000 });
+    res.json({ patch: stdout.slice(0, MAX_PATCH), truncated: stdout.length > MAX_PATCH });
+  } catch (error) {
+    const detail = error as NodeJS.ErrnoException & { stderr?: string };
+    res.status(400).json({ error: detail.stderr?.trim() || "Could not read that diff" });
+  }
+});
+
 app.get("/api/repositories/:id/worktrees", async (req, res) => {
   const store = await readStore();
   const village = store.villages.find((item) => item.id === req.params.id);
@@ -740,6 +810,16 @@ const prPoller = new PrPoller({
 registerPrRoutes(app, prPoller);
 onPrEvents(prPoller, (type, payload) => broadcast({ type, payload }));
 
+const connectors = new ConnectorManager({
+  loadEnabled: async () => (await readStore()).connectors,
+  saveEnabled: async (id, enabled) => { await updateStore((store) => { store.connectors[id] = enabled; }); },
+  loadDismissed: async () => (await readStore()).signalDismissed,
+  saveDismissed: async (dismissed) => { await updateStore((store) => { store.signalDismissed = dismissed; }); },
+});
+registerSignalRoutes(app, connectors);
+onSignalEvents(connectors, (type, payload) => broadcast({ type, payload }));
+
+registerSpotifyRoutes(app);
 registerBalladRoutes(app, {
   getEntries: async () => (await readStore()).chronicle,
   getAgents: (realmId) => (currentMode === "demo" ? agents : [...agents, ...externalAgents]).filter((agent) => agent.villageId === realmId),
@@ -784,8 +864,10 @@ async function start() {
   });
   registry.start(async () => (await readStore()).harnesses);
   prPoller.start();
+  void connectors.start().catch(() => undefined);
   stats = await createStatsService({ realmForCwd: (cwd) => villageDirectories.filter((item) => cwd === item.path || cwd.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0]?.villageId });
   registerStatsRoutes(app, stats);
+  registerPomodoroRoutes(app, await createPomodoroStore(), () => stats);
   onStatsEvents(stats, broadcast);
   registry.on("activity", (record) => stats?.record({ type: "activity", ...record }));
   prPoller.on("dashboard", (dashboard) => {
@@ -798,8 +880,8 @@ async function start() {
   } else if (store.villages.length) {
     await updateAllVillages();
   }
-  if (isProduction) {
-    const webRoot = join(__dirname, "../dist");
+  const webRoot = process.env.GITKEEP_WEB_ROOT ? resolve(process.env.GITKEEP_WEB_ROOT) : join(__dirname, "../dist");
+  if (isProduction || existsSync(join(webRoot, "index.html"))) {
     app.use(express.static(webRoot));
     app.get("*", async (_req, res) => res.sendFile(join(webRoot, "index.html")));
   }
@@ -808,14 +890,23 @@ async function start() {
     await updateAllVillages();
     await pushSnapshot();
   }, 30_000);
-  process.on("SIGINT", () => {
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     clearInterval(reconcileTimer);
+    if (persistTimer) clearTimeout(persistTimer);
+    if (usageRefreshTimer) clearTimeout(usageRefreshTimer);
     registry.stop();
-    void stats?.flush();
     prPoller.stop?.();
     openCodeStream?.close();
+    const deadline = setTimeout(() => process.exit(1), 4000);
+    deadline.unref();
+    await Promise.allSettled([stats?.flush(), connectors.stop(), updateStore(() => undefined)]);
     process.exit(0);
-  });
+  };
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
 
 void start();

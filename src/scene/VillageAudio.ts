@@ -3,7 +3,7 @@ import { Sfx } from "./audio/Sfx";
 import { shouldPlayDuringAttack } from "./audio/threatPolicy";
 import type { SoundCue } from "./world/context";
 
-type Cue = "quest" | "spawn" | "permission" | "attack" | "complete";
+type Cue = "quest" | "spawn" | "permission" | "attack" | "complete" | "focus" | "rest" | "finish";
 
 export class VillageAudio {
   private context: AudioContext | null = null;
@@ -16,6 +16,7 @@ export class VillageAudio {
   private raining = false;
   private underAttack = false;
   private enabled = false;
+  private musicOn = true;
   private readonly masterLevel = 0.35;
   private musicLevel = 0.7;
   private sfxLevel = 0.8;
@@ -24,6 +25,11 @@ export class VillageAudio {
 
   get isEnabled() {
     return this.enabled;
+  }
+
+  /** Whether the village background music is wanted; effects and announcements are unaffected. */
+  get musicEnabled() {
+    return this.musicOn;
   }
 
   get musicVolume() {
@@ -43,8 +49,21 @@ export class VillageAudio {
     }
     if (!this.context) this.initialize();
     await this.context?.resume();
-    this.music?.start();
+    if (this.musicOn) this.music?.start();
     this.master?.gain.setTargetAtTime(this.masterLevel, this.context?.currentTime ?? 0, 0.12);
+  }
+
+  /** Turns only the background music on or off. Bells, barks, chimes and the choral girl stay as they are. */
+  async setMusicEnabled(on: boolean) {
+    this.musicOn = on;
+    if (!on) {
+      this.music?.stop();
+      return;
+    }
+    if (!this.enabled) return;
+    if (!this.context) this.initialize();
+    await this.context?.resume();
+    this.music?.start();
   }
 
   setSfxVolume(value: number) {
@@ -124,6 +143,9 @@ export class VillageAudio {
       permission: [740, 622],
       attack: [110, 147, 196],
       complete: [523, 659, 784],
+      focus: [523, 659, 784, 1047],
+      rest: [784, 659, 523],
+      finish: [523, 659, 784, 1047, 1319],
     };
     const now = context.currentTime;
     notes[cue].forEach((frequency, index) => {

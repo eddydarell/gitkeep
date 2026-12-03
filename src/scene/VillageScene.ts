@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { HARNESS_BADGES } from "../harness";
+import { nextFrameTime, QualityController, type PowerSource, type QualityProfile } from "../quality";
 import { Bard } from "./world/Bard";
 import type { Ballad } from "../ballad";
 import { Graveyard } from "./world/Graveyard";
@@ -39,10 +40,16 @@ import { Priest } from "./world/Priest";
 import { Progression } from "./world/Progression";
 import { NO_EXPANSION, planExpansion, TerrainExpansion } from "./world/TerrainExpansion";
 import { buildingCount } from "../progression";
+import { Lyre } from "./world/Lyre";
+import { Priestess, type MusicSceneState } from "./world/Priestess";
 import { TrophyHall, type HallTrophy } from "./world/TrophyHall";
 import { setSceneEventSink, emitSceneEvent } from "./world/progressState";
 import type { SceneEventKind } from "../statsTypes";
 import { StarGirl } from "./world/StarGirl";
+import { Timekeeper, TIMEKEEPER_ID } from "./world/Timekeeper";
+import { Cinematic } from "./world/Cinematic";
+import type { GraveRecord } from "./world/graveRecords";
+import type { PomodoroSceneState } from "../pomodoro";
 import type { Announcement, PrDashboard } from "../prTypes";
 import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
@@ -55,6 +62,8 @@ export type { WeatherMode } from "./world/Weather";
 
 const palette = { grass: 0x637b4c, wood: 0x684832 };
 /** Camera position relative to the village centre when the view is (re)centred; matches the opening shot. */
+/** Metres above the chapel's ground where the floating Pomodoro clock hangs. */
+const CLOCK_HEIGHT = 9.5;
 const HOME_OFFSET = new THREE.Vector3(17, 35.4, 25);
 const gltfLoader = new GLTFLoader();
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -103,16 +112,29 @@ const TONE: Record<AgentActivity, NonNullable<LabelSpec["chipTone"]>> = {
 
 export interface SceneHandle {
   resize: () => void;
+  setQuality: (profile: QualityProfile, power: PowerSource) => void;
   update: (agents: Agent[], selectedId: string | null, mode: "overview" | "follow", underAttack: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
   /** Applies what a realm level unlocks (decorations, buildings, residents, stronger defenders). */
   setProgress: (level: number) => void;
   /** Puts the earned trophies on the Trophy Hall dais. */
   setTrophies: (list: HallTrophy[]) => void;
+  /** What Spotify is playing: the lyre sheds notes while it plays and the oracle priestess sings along. Null when nothing is. */
+  setMusic: (state: MusicSceneState | null) => void;
   /** Gives the choral star girl the latest PR dashboard (for her idle lines). */
   setPrDashboard: (dashboard: PrDashboard | null) => void;
   /** Queues PR news for the choral star girl to announce. */
   announcePrs: (list: Announcement[]) => void;
+  /** Brings the timekeeper to the square while a Pomodoro session runs; null sends him home. */
+  setPomodoro: (state: PomodoroSceneState | null) => void;
+  /** Where the point above the oracle priestess's head is on the canvas, in CSS pixels; null while she is away. */
+  priestessScreen: () => { x: number; y: number; visible: boolean } | null;
+  /** Where the floating clock above the church is on the canvas, in CSS pixels; null until the village is built. */
+  pomodoroScreen: () => { x: number; y: number; visible: boolean } | null;
+  /** Starts or stops the cinematic camera. */
+  setCinematic: (on: boolean) => void;
+  /** The timekeeper rings the bell and says `text`; `tone` colours the sparks. */
+  announcePomodoro: (text: string, tone: "focus" | "break" | "done" | "info") => void;
   triggerWildlife: (trigger: WildlifeTrigger) => boolean;
   /** Jumps the village clock to day or night. */
   setPhase: (phase: Phase) => void;
@@ -146,6 +168,7 @@ export interface SceneDebug {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   landmarks: Record<string, Vec2 | null>;
   center: Vec2;
+  performance: { fps: number; frameMs: number; pixelRatio: number; shadows: boolean; drawCalls: number; triangles: number };
   grid?: { minX: number; maxX: number; minZ: number; maxZ: number; walkable: number; source: Record<string, number> };
 }
 
@@ -169,8 +192,16 @@ export interface SceneCallbacks {
   onBalladPerformed?: (realmId: string) => void;
   /** The bard was clicked: open the ballad panel. */
   onBardClick?: (realmId: string) => void;
+  /** The oracle priestess was clicked: show the album of the song she is singing. */
+  onPriestessClick?: () => void;
+  /** The lyre was clicked: open the Spotify panel. */
+  onLyreClick?: () => void;
   /** The choral star girl was clicked: open the PR panel. */
   onStarGirlClick?: () => void;
+  /** A gravestone was clicked: show what happened to the run it remembers. */
+  onGraveClick?: (record: GraveRecord) => void;
+  /** The viewer took the camera (dragged or scrolled) while the cinematic camera was running. */
+  onCinematicInterrupt?: () => void;
   onProgress?: (fraction: number) => void;
   onReady?: () => void;
   /** A village event worth counting: raid repelled, dragon slain, Santa caught, a grave dug. */
@@ -184,6 +215,8 @@ interface Effect {
 
 export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElement, callbacks: SceneCallbacks): SceneHandle {
   let starGirl: StarGirl | null = null;
+  let timekeeper: Timekeeper | null = null;
+  let pendingPomodoro: PomodoroSceneState | null = null;
   let prDashboard: PrDashboard | null = null;
   const sceneSeed = Math.floor(Math.random() * 0xffff_ffff) >>> 0;
   let randomState = sceneSeed || 1;
@@ -274,6 +307,32 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   controls.maxDistance = 75;
   controls.zoomToCursor = true;
 
+  const cinematic = new Cinematic({
+    camera,
+    center: () => center,
+    landmark: (name) => landmark(name),
+    groundAt: (x, z) => nav?.groundAt(x, z, 0) ?? 0,
+    candidates: () => [...actors.values()]
+      .filter((actor) => !actor.disposed && !actor.airborne && actor.mode !== "dying" && actor.fade > 0.5 && (actor.kind === "agent" || actor.kind === "villager"))
+      .map((actor) => ({ id: actor.id, position: actor.object.position })),
+    where: (id) => {
+      const actor = actors.get(id);
+      return actor && !actor.disposed && actor.fade > 0.2 ? actor.object.position : null;
+    },
+  });
+  const cinematicPoint = new THREE.Vector3();
+  const stopCinematic = (interrupted: boolean) => {
+    if (!cinematic.active) return;
+    cinematic.stop();
+    controls.enabled = true;
+    controls.target.copy(cinematic.target);
+    controls.update();
+    if (interrupted) callbacks.onCinematicInterrupt?.();
+  };
+  const takeOver = () => stopCinematic(true);
+  canvas.addEventListener("pointerdown", takeOver);
+  canvas.addEventListener("wheel", takeOver, { passive: true });
+
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const entityLayer = new THREE.Group();
@@ -288,7 +347,12 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   const actors = new Map<string, Actor>();
   const effects: Effect[] = [];
   const windmillRotors: THREE.Object3D[] = [];
-  const clock = new THREE.Clock();
+  let quality = new QualityController("auto", "unknown");
+  let lastFrameTime = 0;
+  let sampleStarted = 0;
+  let sampleFrames = 0;
+  let measuredFps = 0;
+  let frameMs = 0;
 
   let simTime = 0;
   let playbackSpeed = 1;
@@ -301,6 +365,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let progression: Progression | null = null;
   let terrain: TerrainExpansion | null = null;
   let trophyHall: TrophyHall | null = null;
+  let lyre: Lyre | null = null;
+  let musicState: MusicSceneState | null = null;
+  let priestess: Priestess | null = null;
   let pendingLevel = 1;
   let pendingTrophies: HallTrophy[] = [];
   setSceneEventSink((kind) => callbacks.onSceneEvent?.(kind));
@@ -331,7 +398,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let christmasOn = false;
   const updaters: Array<{ update(delta: number, now: number): void; dispose?(): void }> = [];
   const outcomeListeners: Array<(outcome: "success" | "failure", at: Vec2, agent: Agent) => void> = [];
-  const clickHandlers: Array<(click: { actor: Actor | null; ground: Vec2 | null }) => boolean> = [];
+  const clickHandlers: Array<(click: { actor: Actor | null; ground: Vec2 | null; entityId: string | null }) => boolean> = [];
+  const extraClickables = new Set<THREE.Object3D>();
   let weather: Weather | null = null;
   let weatherMode: WeatherMode = "clear";
 
@@ -374,6 +442,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       } else if (cue === "ribbit" || cue === "quack") {
         if (!at || volume < 0.3) return;
         volume *= 0.45;
+      } else if (cue === "fire") {
+        if (!at || volume < 0.2) return;
+        volume *= 0.7;
       } else if (cue === "lute") {
         if (!at || volume < 0.15) return;
         volume *= 0.8;
@@ -404,7 +475,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     addUpdater: (updater) => { updaters.push(updater); },
     onOutcome: (listener) => { outcomeListeners.push(listener); },
     onClick: (handler) => { clickHandlers.push(handler); },
-    say: (actor, text, ms) => { labels.say(actor.id, text, ms); },
+    setClickable: (object, on) => { if (on) extraClickables.add(object); else extraClickables.delete(object); },
+    say: (actor, text, ms, maxChars) => { labels.say(actor.id, text, ms, maxChars); },
     duckMusic: (on) => { callbacks.onMusicDuck?.(on); },
   };
 
@@ -928,12 +1000,13 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     callbacks.onRainChange?.(raining);
   }
 
-  function syncAgents(agents: Agent[]) {
+  function syncAgents(agents: Agent[], showTransientEffects = true) {
     const visible = agents.filter(visibleInVillage);
     const ids = new Set(visible.map((agent) => agent.id));
     actors.forEach((actor) => {
       if (actor.worldActor || actor.soldier || actor.resident || actor.ambient || ids.has(actor.id)) return;
-      beginDeparture(actor);
+      if (showTransientEffects) beginDeparture(actor);
+      else removeActor(actor);
     });
     const parentFor = (agent: Agent) => agent.parentSessionId
       ? [...actors.values()].find((actor) => actor.kind === "agent" && actor.sessionId === agent.parentSessionId && !actor.disposed)
@@ -951,18 +1024,21 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         AGENT_FIELDS.forEach((field) => { target[field] = agent[field]; });
         if (existing.kind === "agent") {
           const nextCost = agent.reportedCostUsd ?? agent.estimatedCostUsd ?? 0;
-          if (nextCost - previousCost > 0.00005 && previousCost >= 0) {
+          if (showTransientEffects && nextCost - previousCost > 0.00005 && previousCost >= 0) {
             labels.popup(existing.id, `+${formatCost(nextCost - previousCost)}`, "cost");
           }
           if (agent.lastOutcomeAt && agent.lastOutcomeAt !== previousOutcome) {
-            const at = existing.object.position.clone().setY(existing.object.position.y + 1.2);
-            if (agent.lastOutcome === "failure") {
-              smoke.burst(at, 8, { velocity: new THREE.Vector3(0, 1, 0), spread: 1.2, life: 1, size: 0.5, grow: 1.5, color: 0x3d3a38 });
-              labels.popup(existing.id, "failed", "bad");
-              outcomeListeners.forEach((listener) => listener("failure", { x: existing.object.position.x, z: existing.object.position.z }, agent));
-            } else {
-              outcomeListeners.forEach((listener) => listener("success", { x: existing.object.position.x, z: existing.object.position.z }, agent));
-              sparks.burst(at, 12, { velocity: new THREE.Vector3(0, 1.8, 0), spread: 2, life: 0.7, size: 0.12, color: 0xa6f0a0, gravity: 2 });
+            const position = { x: existing.object.position.x, z: existing.object.position.z };
+            const failed = agent.lastOutcome === "failure";
+            outcomeListeners.forEach((listener) => listener(failed ? "failure" : "success", position, agent));
+            if (showTransientEffects) {
+              const at = existing.object.position.clone().setY(existing.object.position.y + 1.2);
+              if (failed) {
+                smoke.burst(at, 8, { velocity: new THREE.Vector3(0, 1, 0), spread: 1.2, life: 1, size: 0.5, grow: 1.5, color: 0x3d3a38 });
+                labels.popup(existing.id, "failed", "bad");
+              } else {
+                sparks.burst(at, 12, { velocity: new THREE.Vector3(0, 1.8, 0), spread: 2, life: 0.7, size: 0.12, color: 0xa6f0a0, gravity: 2 });
+              }
             }
           }
         }
@@ -977,14 +1053,14 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         const forward = new THREE.Vector3(Math.sin(parent.yaw), 0, Math.cos(parent.yaw));
         const spawnAt = nav.nearestWalkable(parent.object.position.x + forward.x * 1.8, parent.object.position.z + forward.z * 1.8, 0.3, 4, true);
         if (spawnAt) {
-          spawnPortal(new THREE.Vector3(spawnAt.x, nav.groundAt(spawnAt.x, spawnAt.z, 0), spawnAt.z), parent.yaw + Math.PI, 0xff9fd0);
-          const apprentice = spawnActor(agent, { apprentice: true, parentActorId: parent.id, position: spawnAt, fadeIn: true });
-          apprentice.fade = 0;
+          if (showTransientEffects) spawnPortal(new THREE.Vector3(spawnAt.x, nav.groundAt(spawnAt.x, spawnAt.z, 0), spawnAt.z), parent.yaw + Math.PI, 0xff9fd0);
+          const apprentice = spawnActor(agent, { apprentice: true, parentActorId: parent.id, position: spawnAt, fadeIn: showTransientEffects });
+          if (showTransientEffects) apprentice.fade = 0;
           attachTether(apprentice, parent);
           return;
         }
       }
-      const created = spawnActor(agent, { fadeIn: agent.kind === "agent" });
+      const created = spawnActor(agent, { fadeIn: showTransientEffects && agent.kind === "agent" });
       if (created.kind === "agent") {
         const slot = agentSlot(created);
         created.slot = slot ?? undefined;
@@ -1118,6 +1194,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       });
     }
     if (actor.greet) applyGreetingPose(actor, simTime);
+    actor.extraPose?.(simTime);
   }
 
   function simulate(delta: number) {
@@ -1173,7 +1250,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     const rect = canvas.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObjects([...entityLayer.children, questBoard, willow], true).find((item) => {
+    const hit = raycaster.intersectObjects([...entityLayer.children, questBoard, willow, ...extraClickables], true).find((item) => {
       let target: THREE.Object3D | null = item.object;
       while (target && !target.userData.entityId) target = target.parent;
       return Boolean(target);
@@ -1220,7 +1297,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     const id = entityAt(event);
     const ground = raycaster.ray.intersectPlane(groundPlane, groundHit) ? { x: groundHit.x, z: groundHit.z } : null;
     const clicked = id && id !== "quest-board" && id !== "git-willow" ? actors.get(id) ?? null : null;
-    if (clickHandlers.some((handler) => handler({ actor: clicked, ground }))) return;
+    if (clickHandlers.some((handler) => handler({ actor: clicked, ground, entityId: id }))) return;
+    if (id?.startsWith("grave:")) return;
     if (!id) return;
     if (id === "quest-board" || id === "git-willow") {
       callbacks.onSelect(id);
@@ -1363,7 +1441,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       getRealmId: callbacks.getRealmId, getBallad: callbacks.getBallad,
       onBalladPerformed: callbacks.onBalladPerformed, onBardClick: callbacks.onBardClick,
     }));
-    ctx.addUpdater(new Graveyard(ctx, loadModel));
+    ctx.addUpdater(new Graveyard(ctx, loadModel, (record) => callbacks.onGraveClick?.(record)));
     ctx.addUpdater(new Rainbow(ctx));
     ctx.addUpdater(new Campfire(ctx));
     ctx.addUpdater(new Priest(ctx));
@@ -1374,9 +1452,19 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     trophyHall = new TrophyHall(ctx, () => callbacks.onSelect("trophy-hall"));
     ctx.addUpdater(trophyHall);
     trophyHall.setTrophies(pendingTrophies);
+    lyre = new Lyre(ctx, loadModel, () => callbacks.onLyreClick?.(), trophyHall.position);
+    lyre.setPlaying(Boolean(musicState?.playing));
+    ctx.addUpdater(lyre);
+    const lyreSpot = lyre.position;
+    priestess = new Priestess(ctx, () => lyreSpot, () => callbacks.onPriestessClick?.(), () => landmark("chapel"));
+    priestess.setMusic(musicState);
+    ctx.addUpdater(priestess);
     starGirl = new StarGirl(ctx, () => callbacks.onStarGirlClick?.());
     starGirl.setDashboard(prDashboard);
     ctx.addUpdater(starGirl);
+    timekeeper = new Timekeeper(ctx);
+    ctx.addUpdater(timekeeper);
+    timekeeper.setActive(pendingPomodoro !== null);
     atmosphere.addLanterns(["tavern", "gate", "well", "blacksmith"].map((name) => landmark(name)).filter((point): point is Vec2 => point !== null)
       .map((point) => ({ x: point.x, y: nav.groundAt(point.x, point.z, 0), z: point.z })));
     ready = true;
@@ -1404,27 +1492,55 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     });
 
   const followTarget = new THREE.Vector3();
-  const animate = () => {
+  const followBefore = new THREE.Vector3();
+  const applyQuality = () => {
+    const settings = quality.settings;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, settings.pixelRatio));
+    renderer.shadowMap.enabled = settings.shadows;
+    if (sun.shadow.mapSize.x !== settings.shadowSize) {
+      sun.shadow.mapSize.set(settings.shadowSize, settings.shadowSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    renderer.shadowMap.needsUpdate = true;
+  };
+  const resetTiming = () => { lastFrameTime = 0; sampleStarted = 0; sampleFrames = 0; };
+  const animate = (now: number) => {
+    if (disposed || document.hidden) { frame = 0; return; }
     frame = requestAnimationFrame(animate);
-    const raw = Math.min(clock.getDelta(), 0.05);
+    if (!lastFrameTime) { lastFrameTime = now; sampleStarted = now; return; }
+    const elapsed = now - lastFrameTime;
+    const next = nextFrameTime(lastFrameTime, now, quality.fps);
+    if (next === null) return;
+    lastFrameTime = next;
+    sampleFrames++;
+    if (now - sampleStarted >= 5000) {
+      measuredFps = sampleFrames * 1000 / (now - sampleStarted);
+      if (quality.sample(measuredFps)) applyQuality();
+      sampleStarted = now;
+      sampleFrames = 0;
+    }
+    const frameStarted = performance.now();
+    const raw = Math.min(elapsed / 1000, 0.05);
     const delta = raw * playbackSpeed;
     simTime += delta;
     camera.position.sub(shakeOffset);
-    controls.update();
-    if (centerTween) {
+    if (cinematic.active) cinematic.update(raw);
+    else controls.update();
+    if (centerTween && !cinematic.active) {
       const t = Math.min(1, (performance.now() - centerTween.startedAt) / 800);
       const eased = t * t * (3 - 2 * t);
       controls.target.lerpVectors(centerTween.fromTarget, centerTween.toTarget, eased);
       camera.position.lerpVectors(centerTween.fromPosition, centerTween.toPosition, eased);
       if (t >= 1) centerTween = null;
     }
-    if (currentMode === "follow" && currentSelected && !centerTween) {
+    if (currentMode === "follow" && currentSelected && !centerTween && !cinematic.active) {
       const targetActor = actors.get(currentSelected);
       if (targetActor) {
         followTarget.set(targetActor.object.position.x, targetActor.object.position.y + 0.9, targetActor.object.position.z);
-        const before = controls.target.clone();
+        followBefore.copy(controls.target);
         controls.target.lerp(followTarget, 1 - Math.exp(-5 * raw));
-        camera.position.add(controls.target.clone().sub(before));
+        camera.position.add(followBefore.subVectors(controls.target, followBefore));
       }
     }
     shakeAmount *= Math.exp(-4 * raw);
@@ -1443,11 +1559,29 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (ready) syncLabels();
     labels.update(camera, canvas.clientWidth, canvas.clientHeight);
     renderer.render(scene, camera);
+    frameMs = performance.now() - frameStarted;
   };
-  animate();
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      resetTiming();
+    } else if (!disposed && !frame) {
+      resetTiming();
+      frame = requestAnimationFrame(animate);
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  applyQuality();
+  if (!document.hidden) frame = requestAnimationFrame(animate);
 
   return {
     resize,
+    setQuality: (profile, power) => {
+      quality = new QualityController(profile, power);
+      resetTiming();
+      applyQuality();
+    },
     update: (agents, selectedId, mode) => {
       currentSelected = selectedId;
       currentMode = mode;
@@ -1456,7 +1590,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         return;
       }
       pendingAgents = agents;
-      syncAgents(agents);
+      syncAgents(agents, !document.hidden);
     },
     triggerWildlife: (trigger) => (ready ? ecology.trigger(trigger) : false),
     setPhase: (phase) => {
@@ -1518,6 +1652,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       guards: ready ? ecology.guardsOnDuty : 0,
       bounds,
       center,
+      performance: { fps: document.hidden ? 0 : measuredFps, frameMs, pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
       grid: nav ? { minX: nav.minX, maxX: nav.maxX, minZ: nav.minZ, maxZ: nav.maxZ, walkable: nav.cellsFor(0.4).length, source: sourceCounts } : undefined,
       landmarks: Object.fromEntries(["house-two-story", "blacksmith", "tavern", "chapel", "watchtower", "windmill", "cottage-small", "well", "market-stall", "gate"].map((name) => [name, ready ? landmark(name) : null])),
       actors: [...actors.values()].map((actor) => ({
@@ -1535,13 +1670,44 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     setPlaybackSpeed: (speed) => { playbackSpeed = speed; },
     setProgress: (level) => { pendingLevel = level; progression?.setLevel(level); },
     setTrophies: (list) => { pendingTrophies = list; trophyHall?.setTrophies(list); },
+    setMusic: (state) => { musicState = state; lyre?.setPlaying(Boolean(state?.playing)); priestess?.setMusic(state); },
     setPrDashboard: (dashboard) => { prDashboard = dashboard; starGirl?.setDashboard(dashboard); },
     announcePrs: (list) => { starGirl?.announce(list); },
+    setPomodoro: (state) => {
+      pendingPomodoro = state;
+      timekeeper?.setActive(state !== null);
+    },
+    announcePomodoro: (text, tone) => {
+      timekeeper?.announce(text, tone);
+      if (cinematic.active) cinematic.follow(TIMEKEEPER_ID, 9);
+    },
+    priestessScreen: () => {
+      if (!ready || !priestess?.headAt(cinematicPoint)) return null;
+      cinematicPoint.project(camera);
+      return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
+    },
+    pomodoroScreen: () => {
+      const spot = ready ? landmark("chapel") : null;
+      if (!spot) return null;
+      cinematicPoint.set(spot.x, nav.groundAt(spot.x, spot.z, 0) + CLOCK_HEIGHT, spot.z).project(camera);
+      return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
+    },
+    setCinematic: (on) => {
+      if (on) {
+        if (cinematic.active) return;
+        centerTween = null;
+        controls.enabled = false;
+        cinematic.start();
+      } else stopCinematic(false);
+    },
     dispose: () => {
       disposed = true;
       setSceneEventSink(null);
       cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener(UNIT_OVERRIDES_EVENT, onUnitOverrides);
+      canvas.removeEventListener("pointerdown", takeOver);
+      canvas.removeEventListener("wheel", takeOver);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onPointerUp);
       controls.dispose();

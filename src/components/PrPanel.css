@@ -18,3 +18,37 @@
 .pr-open { flex-shrink: 0; }
 .pr-empty { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 40px 10px; color: var(--muted); font-size: 13px; }
 .pr-empty code { font-family: var(--font-mono); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 6px; }
+
+.pr-main-button { border: 0; background: transparent; text-align: left; color: inherit; padding: 4px 6px; margin: -4px -6px; border-radius: 8px; cursor: pointer; }
+.pr-main-button:hover { background: var(--accent-soft); }
+.pr-main-button:hover .pr-title { color: var(--accent); }
+
+/* ---------- pull request detail ---------- */
+.prd { display: grid; gap: 14px; padding: 6px 0 10px; }
+.prd-head h3 { margin: 4px 0 8px; font: 400 20px/1.25 var(--font-display); overflow-wrap: anywhere; }
+.prd-head p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.prd-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.prd-facts div { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-2); min-width: 0; }
+.prd-facts dt { font: 500 10px var(--font-mono); letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.prd-facts dd { margin: 2px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.prd-facts code { font-size: 11.5px; color: var(--accent); }
+.prd h4 { margin: 0 0 6px; font: 600 11px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.prd-quote { margin: 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: var(--card-2); border-radius: 9px; }
+.prd-quote small { color: var(--muted); }
+.prd-quote p { margin: 4px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.prd-quote a { font-size: 12px; color: var(--info); }
+.prd-note { margin: 0; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.prd-error { color: var(--danger); }
+.prd-body { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font: 12px/1.55 var(--font-body); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.prd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.prd-list li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 4px 2px; }
+.prd-list li small { color: var(--muted); margin-left: auto; }
+.prd-list li a { color: var(--muted); display: grid; }
+.prd-reviews li { display: grid; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.prd-reviews li > div { display: flex; align-items: center; gap: 8px; }
+.prd-reviews p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.prd-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
+.prd-dot.success { background: var(--ok); } .prd-dot.failure { background: var(--danger); } .prd-dot.pending { background: var(--warn); }
+.prd-files li { justify-content: space-between; }
+.prd-open { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border-strong); color: var(--fg); text-decoration: none; }
+.prd-open:hover { background: var(--accent-soft); }

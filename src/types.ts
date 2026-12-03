@@ -203,3 +203,19 @@ export interface GitCommit {
   refs: string[];
   subject: string;
 }
+
+export interface CommitFile {
+  path: string;
+  /** git status letter: A added, M modified, D deleted, T type changed. */
+  status: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface CommitDetailPayload {
+  commit: GitCommit & { committer: string; committedAt: string; body: string };
+  files: CommitFile[];
+  totals: { files: number; additions: number; deletions: number };
+  truncated: boolean;
+}

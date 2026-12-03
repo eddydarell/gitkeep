@@ -18,11 +18,24 @@ function torch() {
   return group;
 }
 
+export type WatchRole = "melee" | "hunter" | "mage";
+
+export interface GuardPool {
+  /** Patrolling guards who answer an attack; they stop patrolling until `reclaim` gives them back. */
+  lend(): Array<{ guard: Actor; role: WatchRole }>;
+  /** Guards leaving a fight: back on patrol while the watch is still out, off duty otherwise. */
+  reclaim(guards: Actor[]): void;
+}
+
 /** Guards who patrol the village between its landmarks while everyone else sleeps. */
-export class NightWatch {
+export class NightWatch implements GuardPool {
   private guards: Actor[] = [];
   private readonly torches = new Map<string, THREE.Group>();
   private readonly cursor = new Map<string, number>();
+  private readonly roles = new Map<string, WatchRole>();
+  /** Guards currently fighting, with the watch they belonged to. */
+  private readonly lent = new Map<string, number>();
+  private generation = 0;
   private serial = 0;
   private route: Vec2[] = [];
   private active = false;
@@ -35,6 +48,36 @@ export class NightWatch {
     return this.guards.filter((guard) => !guard.disposed).length;
   }
 
+  lend() {
+    if (!this.active) return [];
+    const out = this.guards.filter((guard) => !guard.disposed && guard.mode === "roaming" && !this.lent.has(guard.id));
+    out.forEach((guard) => this.lent.set(guard.id, this.generation));
+    return out.map((guard) => ({ guard, role: this.roles.get(guard.id) ?? "melee" }));
+  }
+
+  reclaim(guards: Actor[]) {
+    guards.forEach((guard) => {
+      const watch = this.lent.get(guard.id);
+      this.lent.delete(guard.id);
+      if (guard.disposed) return;
+      if (this.active && watch === this.generation) {
+        guard.mode = "roaming";
+        guard.leaveDeadline = undefined;
+        guard.nextDecisionAt = this.ctx.now() + 1 + this.ctx.random() * 2;
+      } else this.dismiss(guard);
+    });
+  }
+
+  private dismiss(guard: Actor) {
+    const { ctx } = this;
+    const tower = ctx.landmark("watchtower") ?? ctx.center;
+    guard.mode = "leaving";
+    guard.leaveDeadline = ctx.now() + 40;
+    const spot = ctx.loco.freeSpot(tower, guard, 5) ?? tower;
+    const leave = () => ctx.remove(guard, { fade: 0.9 });
+    if (!ctx.loco.route(guard, spot, { speed: "walk", onArrive: leave })) leave();
+  }
+
   /** While it rains the watch is made up of dryad hunters and an elf mage instead of soldiers. */
   setGrove(on: boolean) {
     this.grove = on;
@@ -43,12 +86,15 @@ export class NightWatch {
   begin() {
     if (this.active) return;
     this.active = true;
+    this.generation += 1;
     const { ctx } = this;
     this.route = STOPS.map((name) => ctx.landmark(name)).filter((point): point is Vec2 => point !== null);
     const tower = ctx.landmark("watchtower") ?? ctx.center;
     for (let index = 0; index < GUARDS; index += 1) {
       const id = `night-guard-${++this.serial}`;
-      const agent: Agent = { id, sessionId: id, name: `Night guard ${this.serial}`, role: this.grove ? (index === GUARDS - 1 ? "Elf mage" : "Dryad hunter") : "Village soldier", state: "idle", kind: "villager", color: "#8192a4" };
+      const role: WatchRole = this.grove ? (index === GUARDS - 1 ? "mage" : "hunter") : "melee";
+      this.roles.set(id, role);
+      const agent: Agent = { id, sessionId: id, name: `Night guard ${this.serial}`, role: role === "mage" ? "Elf mage" : role === "hunter" ? "Dryad hunter" : "Village soldier", state: "idle", kind: "villager", color: "#8192a4" };
       const free = ctx.nav.bestCellNear(tower.x, tower.z, 0.5, 6, (cell) =>
         Math.hypot(cell.x - tower.x, cell.z - tower.z) + (ctx.loco.occupied(cell, 0.4) ? 99 : 0)) ?? tower;
       const guard = ctx.spawn(agent, { soldier: true, position: free, fadeIn: true });
@@ -65,21 +111,17 @@ export class NightWatch {
   end() {
     if (!this.active) return;
     this.active = false;
-    const { ctx } = this;
-    const tower = ctx.landmark("watchtower") ?? ctx.center;
     this.guards.forEach((guard) => {
-      if (guard.disposed) return;
-      guard.mode = "leaving";
-      guard.leaveDeadline = ctx.now() + 40;
-      const spot = ctx.loco.freeSpot(tower, guard, 5) ?? tower;
-      const leave = () => ctx.remove(guard, { fade: 0.9 });
-      if (!ctx.loco.route(guard, spot, { speed: "walk", onArrive: leave })) leave();
+      if (guard.disposed || this.lent.has(guard.id)) return;
+      this.dismiss(guard);
     });
   }
 
   update(delta: number, now: number) {
     this.guards = this.guards.filter((guard) => {
       if (!guard.disposed) return true;
+      this.roles.delete(guard.id);
+      this.lent.delete(guard.id);
       const lit = this.torches.get(guard.id);
       if (lit) {
         lit.removeFromParent();

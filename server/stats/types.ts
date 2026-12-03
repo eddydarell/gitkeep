@@ -21,7 +21,18 @@ export interface SceneEvent { type: "scene"; kind: SceneEventKind; realmId?: str
 export interface UsageEvent { type: "usage"; tokens: number; usd: number; total?: boolean }
 export interface ConcurrencyEvent { type: "concurrency"; n: number }
 
-export type StatsEvent = ActivityEvent | CommitEvent | PrEvent | SceneEvent | UsageEvent | ConcurrencyEvent;
+/** A saved Pomodoro session. `focusMs` counts only focus phases that ran to the end. */
+export interface PomodoroSessionEvent {
+  type: "pomodoro";
+  status: "completed" | "interrupted";
+  kind: string;
+  focusMs: number;
+  endedAt: number;
+  withAgents: boolean;
+  realmId?: string;
+}
+
+export type StatsEvent = ActivityEvent | CommitEvent | PrEvent | SceneEvent | UsageEvent | ConcurrencyEvent | PomodoroSessionEvent;
 
 export interface BackfillSession {
   harness: string;

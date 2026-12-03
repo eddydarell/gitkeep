@@ -100,6 +100,7 @@ export class Ecology {
     private readonly onThreatChange: (active: boolean, kind: ThreatKind | null) => void,
   ) {
     this.nightWatch = new NightWatch(ctx);
+    this.combat.setGuardPool(this.nightWatch);
   }
 
   get guardsOnDuty() {

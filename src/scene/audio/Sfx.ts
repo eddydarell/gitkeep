@@ -48,15 +48,16 @@ export const CUES: Record<SoundCue, CueSpec> = {
   colossus: { files: ["dragon_roar.mp3"], interval: 5, rate: 0.55, maxSeconds: 5 },
   thunder: { files: [], interval: 1.5 },
   bell: { files: [], interval: 2 },
-  ribbit: { files: [], interval: 2 },
-  quack: { files: [], interval: 2 },
+  ribbit: { files: ["frog.mp3", "frog_2.mp3", "frog_ambient.mp3"], interval: 2, maxSeconds: 4 },
+  quack: { files: ["duck_quack.mp3", "duck_quack2.mp3"], interval: 2, maxSeconds: 3 },
+  fire: { files: ["fire_crackling.mp3"], interval: 20, maxSeconds: 8 },
   lute: { files: [], interval: 0.15 },
-  girlChuckle: { files: ["girl_chuckle.mp3"], interval: 3, maxSeconds: 3 },
+  girlChuckle: { files: ["girl_chuckle.mp3", "git_chuckle_2.mp3"], interval: 3, maxSeconds: 3 },
 };
 
 const CRICKETS = "crockets.mp3";
 
-export const SYNTH_CUES: ReadonlySet<SoundCue> = new Set<SoundCue>(["thunder", "bell", "ribbit", "quack", "lute"]);
+export const SYNTH_CUES: ReadonlySet<SoundCue> = new Set<SoundCue>(["thunder", "bell", "lute"]);
 
 const PENTATONIC = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.25, 739.99, 880];
 
@@ -82,7 +83,7 @@ export class Sfx {
       return;
     }
     if (SYNTH_CUES.has(cue)) {
-      this[cue as "bell" | "ribbit" | "quack" | "lute"](level);
+      this[cue as "bell" | "lute"](level);
       return;
     }
     const file = spec.files[Math.floor(Math.random() * spec.files.length)];
@@ -175,40 +176,6 @@ export class Sfx {
         gain.exponentialRampToValueAtTime(0.0001, at + 4 / (1 + index * 0.25));
       });
     });
-  }
-
-  private ribbit(level: number) {
-    const now = this.context.currentTime;
-    [0, 0.13].forEach((offset) => {
-      const wobble = this.context.createOscillator();
-      const depth = this.context.createGain();
-      wobble.frequency.value = 38;
-      depth.gain.value = level * 0.12;
-      this.tone("sawtooth", now + offset, 0.11, (frequency, gain, at) => {
-        frequency.setValueAtTime(190, at);
-        frequency.linearRampToValueAtTime(160, at + 0.1);
-        gain.setValueAtTime(0.0001, at);
-        gain.linearRampToValueAtTime(level * 0.3, at + 0.015);
-        gain.linearRampToValueAtTime(0.0001, at + 0.1);
-        wobble.connect(depth);
-        depth.connect(gain);
-        wobble.start(at);
-        wobble.stop(at + 0.11);
-      }, this.filter("bandpass", 420, 3));
-    });
-  }
-
-  private quack(level: number) {
-    const now = this.context.currentTime;
-    const base = 380 * (1 + (Math.random() * 2 - 1) * 0.08);
-    this.tone("sawtooth", now, 0.2, (frequency, gain, at) => {
-      frequency.setValueAtTime(base, at);
-      frequency.exponentialRampToValueAtTime(base * 0.66, at + 0.17);
-      gain.setValueAtTime(0.0001, at);
-      gain.linearRampToValueAtTime(level * 0.4, at + 0.012);
-      gain.setValueAtTime(level * 0.4, at + 0.1);
-      gain.linearRampToValueAtTime(0.0001, at + 0.18);
-    }, this.filter("bandpass", 1100, 4));
   }
 
   private lute(level: number) {

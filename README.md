@@ -18,9 +18,30 @@ npm run build
 NODE_ENV=production npm start
 ```
 
+### macOS desktop app
+
+The local desktop build requires Node.js 20+, Rust/Cargo and the macOS Tauri prerequisites (including Xcode Command Line Tools). Build on the Mac architecture you intend to run on:
+
+```sh
+npm install
+npm run desktop:build
+```
+
+The unsigned app is written to `src-tauri/target/release/bundle/macos/Gitkeep.app`. It bundles the current Node executable, the server and the built web assets; a separate Node installation is not needed to run it. `npm run desktop:dev` builds and launches the desktop development version. A desktop build is not signed or notarized for distribution.
+
+The app starts its own loopback server and stops it when the window closes. If a compatible Gitkeep server is already listening on port 4174 and serving the built app, it reuses that server and leaves it running. An incompatible service on that port is never stopped; the app displays an error instead. Restart an older Gitkeep server after `npm run build` if it does not provide the desktop health check.
+
+### Performance and power
+
+Under **Setup → Village performance**, choose Auto, Balanced, Performance or Battery Saver. The selection is saved locally. Auto uses up to 60 FPS on AC power and 30 FPS on battery. When power status is unavailable, including in browsers without the Battery Status API, Auto uses Balanced (30 FPS). The macOS desktop app checks its power source through a native bridge; manual profiles work in either version. Sustained missed frames gradually reduce rendering resolution and shadows; recovery is slower to prevent frequent switching. Hidden tabs and minimized windows pause scene rendering and simulation while monitoring and timers remain active, subject to the browser or operating system suspending background tabs.
+
+For repeatable measurements, compare the same viewport, realm and quality profile after the scene has loaded: idle, working agents, an encounter, and a hidden or minimized window. Record CPU, GPU and memory in Activity Monitor, startup time, and frame rate before and after changes. In a development browser console, `window.__gitkeep.debug().performance` reports the latest five-second frame rate, last CPU-side frame time, pixel ratio, shadow state, draw calls and triangles; it does not measure GPU time. No performance measurements are transmitted.
+
 ## Data and privacy
 
 Village configuration and chronicle metadata are stored in `~/.gitkeep/gitkeep.json` with user-only file permissions. Chronicle retention is unlimited until the file is deleted. Gitkeep stores timestamps, session IDs, neutral agent labels, states and validated tool names. For cost tracking it also stores, per session, token counts, the model identifier and cost figures (USD), plus per-day totals. It does not persist issue bodies, prompts, arguments, event paths, reasoning, or tool output. Quest prompts and issue context are sent directly to OpenCode and are not stored by Gitkeep. Delete this file to clear locally stored Gitkeep history and configuration.
+
+MCP connectors (see below) add two small entries to that file: which connectors you switched on or off, and the key and revision of each work item you hid. Titles, descriptions, messages and any other content read from a connected service are held in memory only and never written to disk, the Chronicle, logs or notifications.
 
 The bridge accepts loopback connections only and rejects cross-origin or unguarded mutation requests. GitHub is optional for session monitoring. Quest dispatch requires an explicit confirmation in the Quest Board, uses an existing worktree, and requires a separate acknowledgement for dirty worktrees. Permission responses include allow once, deny, and always allow (with an additional confirmation). Optional macOS notifications expose only the repository and neutral agent label.
 
@@ -61,7 +82,7 @@ The Δ between them is shown for live sessions (this realm), for today and for e
 
 ## The village
 
-The scene is full-screen and every panel floats above it: **Agents** (left), **Chronicle** and the character **inspector** (right), and the **Village** dock (bottom). Each panel folds vertically down to its header bar (it keeps its width), and `H` hides all interface for an unobstructed view (the choice is remembered). Shortcuts: `H` hide/show interface, `1`–`9` follow an agent, `O` overview, `C` re-centre the camera on the village (also the crosshair button in the top bar), `F` follow, `N` day/night, `X` Christmas, `Esc` close.
+The scene is full-screen and every panel floats above it: **Agents** (left), **Chronicle** and the character **inspector** (right), and the **Village** dock (bottom). Each panel folds vertically down to its header bar (it keeps its width), and `H` hides all interface for an unobstructed view (the choice is remembered). Shortcuts: `H` hide/show interface, `1`–`9` follow an agent, `O` overview, `C` re-centre the camera on the village (also the crosshair button in the top bar), `F` fullscreen, `M` mute, `N` day/night, `X` Christmas, `Esc` close.
 
 Click a villager or agent and they turn to you, wave and say something about the repository (commit count, last commit, busiest file…) or about agent usage (tokens, cost, models, tools). With Christmas on, click Santa for a twirl and a shower of gifts. Agents are given unique names derived from their session, and the townhall chimney smokes.
 
@@ -74,10 +95,71 @@ How the world works:
 
 ### Day, night and Christmas
 
-- **Day and night** run on a 25-minute loop (15 minutes of day, 10 of night, with ~40 s dusk and dawn fades). It follows simulation time, so the 2× and 4× speeds shorten it. The **Day/Night** button (or `N`) jumps to the other half. At night the sky darkens, stars and lanterns come out and the music softens. Villagers walk home and disappear, the cat, chickens, pigeons and rats go to roost (they return at dawn), and no bear or dragon will attack (a visit in progress ends at dusk, and the Bear and Dragon encounter buttons are disabled). Hares, the fox and owls roam, and three guards with torches patrol between the landmarks. OpenCode agents stay visible and keep working.
+- **Day and night** run on a 25-minute loop (15 minutes of day, 10 of night, with ~40 s dusk and dawn fades). It follows simulation time, so the 2× and 4× speeds shorten it. The **Day/Night** button (or `N`) jumps to the other half. At night the sky darkens, stars and lanterns come out and the music softens. Villagers walk home and disappear, the cat, chickens, pigeons and rats go to roost (they return at dawn), and no bear or dragon will attack (a visit in progress ends at dusk, and the Bear and Dragon encounter buttons are disabled). Hares, the fox and owls roam, and three guards with torches patrol between the landmarks. If a wolf pack attacks, those guards join the fight (dryad hunters and an elf mage in the rain) instead of walking on, village guards are only added when the watch isn't enough, and the survivors go back to their patrol afterwards. OpenCode agents stay visible and keep working.
 - **Christmas** (button or `X`, remembered) covers the village in snow with falling flakes, swaps the oak nearest the square for the Christmas tree, and sets out a snowman, a mailbox and a cut tree (solid to pathfinding). Santa wanders in now and then (jingle bells on arrival; also under **Encounters → Santa**), owls become snowy owls, and on snowy nights Santa's sleigh and four reindeer fly over with a "ho ho ho" (also **Encounters → Sleigh**).
+- **Gravestones** mark failed agent runs by the chapel. Click one to read a summary of the run: who failed, on which branch and in which tool, the model and harness, tokens and cost, and the last recorded steps. Only neutral facts are kept, never prompts or output. A stone fades away 24 hours after the failure (up to eight stand at once, and the oldest is replaced first).
+- **Git history** (click the willow) opens fully drawn, and its Replay button regrows the tree from the oldest commit: the trunk climbs, each node pops with a ring and its commit text sprouts beside it (with pause, skip and speed controls). It also picks up new commits while it is open. Click any commit for its message, parents, refs and changed files, and click a file to read its diff.
 - **Biscuit the farm dog** is a permanent resident. By day he follows villagers around; when a bear, the dragon or the fox comes near he runs out to a stand-off distance, faces it and barks (he can't be hurt). At night he sleeps near the guildhall, and wakes with a growl and a bark if the fox comes close.
 - **Sound effects** are real recordings in `public/audio/sfx/` (jingle bells, "ho ho ho", dog bark, bear growl, dragon roar, cat meow, bird chirp, chicken cluck). Music and effects have separate volume sliders. Attributions are available in Settings > Attributions.
+
+## Pomodoro timer
+
+The clock above the **Agents** panel (or `P`) opens the Pomodoro panel: **Timer**, **Calendar**, **History**, **Reports** and **Audio**.
+
+- **Sessions** have a name, a type (work, study, reading, writing, planning, other), an optional goal and presets (Work and Study 25/5/15, Reading 45/10/30, Writing 50/10/20) that can be edited and saved as templates. Phases can start automatically or wait for you. The timer uses timestamps, so it stays accurate in a background tab and survives a reload. If the machine slept through a phase, the next one waits for you instead of banking the time.
+- **In the village** a small clock floats above the church showing the phase and time left. Click it to open the full clock with pause, skip and the music controls. Chronos, the timekeeper elder, walks into the square, rings the bell and announces each phase change, then leaves shortly after the session ends. The tab title shows the time left, and desktop notifications are optional.
+- **Cinematic view** (`V`, or the film button in the top bar) hides the interface and lets the camera drift round the village, sometimes following a villager or agent and sometimes holding an angle on a landmark. It starts automatically with a session (switchable in the setup form), cuts to Chronos at each announcement, and ends when you drag or scroll the view, press `Esc` or `V`, or shortly after the session finishes. `Shift+P` starts a session with your last settings, or pauses and resumes the running one.
+- **What counts:** only focus phases that ran to the end count toward reports and trophies. Pausing is free; skipping or ending early saves the session as *interrupted*.
+- **Agents:** when a session starts, the coding agents at work in the realm are recorded (name, role, harness, model and session id, never prompts or output), and agents that join later are added. Reports show focus time per agent.
+- **Data** lives in `~/.gitkeep/pomodoro.json`. Reports cover a day, week or month and export to CSV.
+- **Audio** has separate switches for the village music and the Pomodoro music. Bells, chimes, the timekeeper, the choral girl and agent sounds are effects and stay on either way. Pomodoro music plays shuffled tracks from `~/.gitkeep/focus-music` (or any folder you choose) while a focus phase runs, or paste a YouTube link: it starts playing in the background as the session starts and pauses during breaks. Spotify links are embedded, but Spotify needs you to press play.
+- **Trophies:** a *Focus* category (First Bell, Deep Focus, Unbroken Rhythm, Chronicler, Party Focus, Village Keeper).
+
+## Spotify and the lyre
+
+A lyre stands beside the town hall. Click it to open Spotify: play songs in the village itself (a "Gitkeep Village" device made with the [Web Playback SDK](https://developer.spotify.com/documentation/web-playback-sdk/tutorials/getting-started)), or control any other Spotify device on your account. While music plays, notes float up from the lyre and the village's own background music pauses.
+
+Put your Spotify app's credentials in `.env` (git-ignored):
+
+```
+SPOTIFY_CLIENT_ID=...
+SPOTIFY_CLIENT_SECRET=...
+```
+
+In the app's dashboard settings add the Redirect URI the panel shows (with `npm run dev` it is `http://127.0.0.1:5173/api/spotify/callback`; override with `SPOTIFY_REDIRECT_URI`). Then click the lyre and "Log in with Spotify". This is the [Authorization Code flow](https://developer.spotify.com/documentation/web-playback-sdk/howtos/web-app-player): the server keeps the refresh token in `~/.gitkeep/spotify.json` (owner-only) and renews the access token itself, so you log in once. Playing in the village needs Premium. The raw token is handed only to the village page, for the player.
+
+While Spotify plays, **Pythia**, an oracle priestess, appears beside the lyre. She sings and dances now and then, and for songs with lyrics a speech bubble shows the lyrics a stanza at a time, following the song. When the village is attacked she cries out and runs for the chapel, and comes back when it is safe. Click her to see the album of the song she is singing. Lyrics come from [LRCLIB](https://lrclib.net), a free lyrics database: the server sends it only the song title, artist, album and length, and caches the answers. Songs it does not know simply have no bubbles.
+
+In the Pomodoro **Audio** tab, choose the **Spotify account** source to play Spotify during focus rounds (pausing for breaks unless music is kept on). Paste a playlist, album or song link to start with, or leave it empty to carry on with whatever you last played. A small player with the cover, title and controls appears on the floating clock.
+
+## MCP connectors
+
+Gitkeep can read from other services through MCP servers and gather what needs you into one **Work board** (the **Work** button in the top bar; the "Awaiting you" stat also mentions it). The bridge is itself the MCP client, so connectors work whether or not an agent is running, and they are read-only: each adapter has a fixed list of read tools and the connection refuses any other tool, even if `mcp.json` asks for one.
+
+Today the Azure DevOps adapter is built in (work items assigned to you). Kubernetes, Azure and Slack adapters are planned and use the same pieces.
+
+Servers are defined in `~/.gitkeep/mcp.json`, and only there. The interface can switch a connector on or off but can never add or change a command. The file is ignored unless you own it and nobody else can write to it (`chmod 600 ~/.gitkeep/mcp.json`).
+
+```json
+{
+  "servers": {
+    "azure-devops": {
+      "adapter": "azure-devops",
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@azure-devops/mcp", "your-organization"],
+      "env": { "AZURE_DEVOPS_PAT": "${AZURE_DEVOPS_PAT}" },
+      "pollSeconds": 60,
+      "options": { "organization": "your-organization", "project": "Your Project" }
+    }
+  }
+}
+```
+
+- `type` is `stdio` (a local command) or `http` (an `https` URL; plain `http` only for localhost). `allowTools` can only narrow what an adapter may call.
+- Write `${NAME}` instead of a secret and set that environment variable; a missing variable skips the connector and says why.
+- Each connector shows whether it is connected, partial, not checked recently, disconnected, permission denied or rate limited. Items from a connector that has not been confirmed recently stay visible but greyed out and are not counted, so a failure never looks like an empty list. **Hide** removes an item from this device only, until it changes; nothing changes at the source.
+- The demo village shows sample data. Tool names for the Azure DevOps adapter follow the Microsoft Azure DevOps MCP server (`wit_my_work_items`, `wit_get_work_items_batch_by_ids`); if your server names them differently, the connector will show an error on the Connectors tab.
 
 ## Development
 

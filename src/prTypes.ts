@@ -89,3 +89,30 @@ export interface Announcement {
   text: string;
 }
 
+
+/** More than the dashboard carries, fetched when a pull request is opened. */
+export interface PrDetail {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  author: string | null;
+  body: string;
+  baseRef: string;
+  headRef: string;
+  createdAt: string;
+  updatedAt: string;
+  mergedAt: string | null;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  commitCount: number;
+  labels: string[];
+  files: Array<{ path: string; additions: number; deletions: number; changeType: string }>;
+  filesTruncated: boolean;
+  checks: Array<{ name: string; state: "success" | "failure" | "pending" | "neutral"; url: string | null }>;
+  reviews: Array<{ author: string; state: string; at: string | null; body: string }>;
+  comments: Array<{ author: string | null; at: string; body: string; url: string }>;
+}

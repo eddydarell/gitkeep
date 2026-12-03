@@ -8,7 +8,7 @@ import type { NavGrid, Vec2 } from "../nav/NavGrid";
 export type SoundCue = "jingle" | "hohoho" | "bark" | "barkLong" | "growl" | "roar" | "flame" | "crystalBreath" | "wolfGrowl" | "meow" | "chirp" | "cluck"
   | "squeak" | "crow" | "wings" | "owl" | "howl" | "swing" | "attack" | "scream" | "screamMale" | "screamFemale" | "hurt" | "deploy" | "arrow"
   | "spellArcane" | "spellFrost" | "spellLightning" | "boar" | "colossus" | "thunder"
-  | "bell" | "ribbit" | "quack" | "lute" | "girlChuckle";
+  | "bell" | "ribbit" | "quack" | "lute" | "girlChuckle" | "fire";
 
 export interface Puddle {
   x: number;
@@ -78,11 +78,13 @@ export interface WorldContext {
   /** Called when an agent's run finishes; `at` is the agent's position. */
   onOutcome(listener: (outcome: "success" | "failure", at: Vec2, agent: Agent) => void): void;
   /** Called for a click on the village; return true to consume it. `actor` is whoever was clicked, `ground` where the click landed on the ground. */
-  onClick(handler: (click: { actor: Actor | null; ground: Vec2 | null }) => boolean): void;
+  onClick(handler: (click: { actor: Actor | null; ground: Vec2 | null; entityId: string | null }) => boolean): void;
+  /** Makes an object (and its children) respond to clicks; give it `userData.entityId`. Pass false to stop. */
+  setClickable(object: THREE.Object3D, on: boolean): void;
   /** Lowers the background music while something (a bard) is playing; call again with false to restore it. */
   duckMusic(on: boolean): void;
   /** Starts a camera-facing speech bubble above an actor. */
-  say(actor: Actor, text: string, ms?: number): void;
+  say(actor: Actor, text: string, ms?: number, maxChars?: number): void;
 }
 
 export type ThreatKind = "bear" | "dragon" | "boar" | "colossus" | "wolf";
