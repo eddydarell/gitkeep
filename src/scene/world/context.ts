@@ -45,6 +45,8 @@ export interface WorldContext {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** The village's centre of activity as a walkable point. */
   center: Vec2;
+  /** Current camera position, used by clicked characters that face the viewer. */
+  cameraPosition: Vec2;
   landmark(name: string): Vec2 | null;
   /** A walkable entrance on the map's rim, away from the given point if provided. */
   rimEntry(radius: number, awayFrom?: Vec2): Vec2 | null;

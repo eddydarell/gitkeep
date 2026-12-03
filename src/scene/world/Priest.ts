@@ -12,7 +12,7 @@ const ID = "village-priest";
 const PET_RANGE = 2.5;
 const FEED_RANGE = 7;
 
-type State = "idle" | "walk" | "approach" | "feed" | "pet" | "grave" | "bless" | "door";
+type State = "idle" | "walk" | "approach" | "feed" | "pet" | "grave" | "praying" | "door";
 
 function lantern() {
   const group = new THREE.Group();
@@ -39,6 +39,7 @@ export class Priest {
   private grave: Vec2 | null = null;
   private subject: Actor | null = null;
   private lastVerse: string | undefined;
+  private prayerStartedAt = 0;
   private lit: THREE.Group | null = null;
   private drop = 0;
   private readonly petted = new Map<string, number>();
@@ -105,19 +106,22 @@ export class Priest {
     const { ctx } = this;
     const now = ctx.now();
     ctx.loco.stop(actor);
-    this.state = "bless";
+    this.state = "praying";
+    this.prayerStartedAt = now;
     this.until = now + 6.5;
-    if (click.ground) actor.faceTarget = { x: click.ground.x, z: click.ground.z };
+    actor.faceTarget = ctx.cameraPosition;
     const verse = pickVerse(() => ctx.random(), { raining: ctx.raining, underAttack: ctx.underAttack }, this.lastVerse);
     this.lastVerse = verse;
     ctx.say(actor, verse, 6500);
     return true;
   }
 
-  private pose(actor: Actor, delta: number) {
+  private pose(actor: Actor, delta: number, now: number) {
     const petting = this.state === "pet";
-    const bow = petting ? 0.28 : this.state === "grave" && this.graveStage === "stand" ? 0.4 : 0;
-    const dropTarget = petting ? -0.2 : 0;
+    const praying = this.state === "praying";
+    const prayerBow = praying ? 0.28 + Math.sin((now - this.prayerStartedAt) * Math.PI * 2 / 2.2) * 0.12 : 0;
+    const bow = petting ? 0.28 : praying ? prayerBow : this.state === "grave" && this.graveStage === "stand" ? 0.4 : 0;
+    const dropTarget = petting ? -0.2 : praying ? -0.06 : 0;
     const k = 1 - Math.exp(-6 * delta);
     const nextDrop = this.drop + (dropTarget - this.drop) * k;
     actor.tilt.position.y += nextDrop - this.drop;
@@ -158,16 +162,17 @@ export class Priest {
     if (actor.mode === "roaming") actor.mode = "tending";
     if (actor.mode !== "tending" || actor.fadeTarget === 0) return;
     this.updateLantern(actor, delta);
-    this.pose(actor, delta);
+    this.pose(actor, delta, now);
+    if (this.state === "praying") actor.faceTarget = ctx.cameraPosition;
 
     const sheltered = ctx.phase === "night" || ctx.raining || ctx.underAttack;
-    if (sheltered && this.state !== "bless") {
+    if (sheltered && this.state !== "praying") {
       this.shelter(actor, now);
       return;
     }
     if (!sheltered && this.state === "door") this.rest(now, 2 + ctx.random() * 3);
 
-    if (!sheltered && this.state !== "grave" && this.state !== "bless" && this.state !== "pet") {
+    if (!sheltered && this.state !== "grave" && this.state !== "praying" && this.state !== "pet") {
       const pet = this.findNearest(actor, ["dog", "cat"], PET_RANGE, (other) => (this.petted.get(other.id) ?? 0) > now);
       if (pet) {
         ctx.loco.stop(actor);
@@ -183,8 +188,11 @@ export class Priest {
     }
 
     switch (this.state) {
-      case "bless":
-        if (now >= this.until) this.rest(now, 1);
+      case "praying":
+        if (now >= this.until) {
+          actor.faceTarget = null;
+          this.rest(now, 1);
+        }
         break;
       case "pet":
         if (this.subject && !this.subject.disposed) {

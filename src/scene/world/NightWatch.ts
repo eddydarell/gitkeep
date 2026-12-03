@@ -4,6 +4,7 @@ import type { Actor } from "../actors/Actor";
 import { disposeObject } from "../agents/poses";
 import type { Vec2 } from "../nav/NavGrid";
 import type { WorldContext } from "./context";
+import { guardDialogue } from "./watchDialogue";
 
 const STOPS = ["watchtower", "gate", "well", "tavern", "market-stall", "blacksmith", "chapel", "house-two-story"] as const;
 const GUARDS = 3;
@@ -27,9 +28,13 @@ export class NightWatch {
   private route: Vec2[] = [];
   private active = false;
   private grove = false;
+  private currentThreat: string | null = null;
+  private recentAttacks: string[] = [];
   private readonly flame = new THREE.Vector3();
 
-  constructor(private readonly ctx: WorldContext) {}
+  constructor(private readonly ctx: WorldContext) {
+    ctx.onClick(({ actor }) => this.handleClick(actor));
+  }
 
   get count() {
     return this.guards.filter((guard) => !guard.disposed).length;
@@ -38,6 +43,36 @@ export class NightWatch {
   /** While it rains the watch is made up of dryad hunters and an elf mage instead of soldiers. */
   setGrove(on: boolean) {
     this.grove = on;
+  }
+
+  setThreat(threat: Actor | null) {
+    this.currentThreat = threat?.name ?? null;
+    if (!threat) return;
+    this.recentAttacks = [threat.name, ...this.recentAttacks.filter((name) => name !== threat.name)].slice(0, 3);
+  }
+
+  private handleClick(actor: Actor | null): boolean {
+    if (!this.active || !actor || actor.disposed || actor.mode !== "roaming" || !this.guards.includes(actor)) return false;
+    const residents = [...this.ctx.actors.values()].filter((other) =>
+      !other.disposed && other.mode !== "dying" && !other.soldier && !other.ambient && (other.kind === "villager" || other.kind === "agent"),
+    ).length;
+    const threats = new Set(["bear", "dragon", "wolf", "boar", "colossus"]);
+    const animals = [...this.ctx.actors.values()].filter((other) =>
+      !other.disposed && !other.airborne && other.wildlife && !threats.has(other.wildlife),
+    ).length;
+    this.ctx.loco.stop(actor);
+    actor.faceTarget = this.ctx.cameraPosition;
+    actor.nextDecisionAt = this.ctx.now() + 4;
+    const line = guardDialogue(() => this.ctx.random(), {
+      currentThreat: this.currentThreat,
+      recentAttacks: this.recentAttacks,
+      underAttack: this.ctx.underAttack,
+      residents,
+      animals,
+      guards: this.count,
+    });
+    this.ctx.say(actor, line, 4600);
+    return true;
   }
 
   begin() {

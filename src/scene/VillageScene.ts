@@ -401,6 +401,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     get wetness() { return weather?.wetness ?? 0; },
     get phase() { return dayNight.phase; },
     get underAttack() { return Boolean(ecology?.threat); },
+    get cameraPosition() { return { x: camera.position.x, z: camera.position.z }; },
     addUpdater: (updater) => { updaters.push(updater); },
     onOutcome: (listener) => { outcomeListeners.push(listener); },
     onClick: (handler) => { clickHandlers.push(handler); },

@@ -584,6 +584,7 @@ export class Ecology {
       return;
     }
     this.threat = next;
+    this.nightWatch.setThreat(next);
     if (was) this.combat.stop();
     if (next) this.combat.start(next);
     this.onThreatChange(next !== null, next ? (next.wildlife as ThreatKind) : null);
