@@ -1,4 +1,4 @@
-.pr-modal { width: min(760px, 96vw); }
+.quest-modal.pr-modal { width: min(900px, 100%); min-width: 0; }
 .pr-tabs { display: flex; gap: 6px; padding: 10px 22px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .pr-tabs button { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 5px 12px; font-size: 12px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
 .pr-tabs button.on { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
@@ -17,4 +17,19 @@
 .pr-chip-good { color: #94c47f; border-color: color-mix(in srgb, #94c47f 55%, transparent); }
 .pr-open { flex-shrink: 0; }
 .pr-empty { display: grid; gap: 4px; justify-items: center; text-align: center; padding: 40px 10px; color: var(--muted); font-size: 13px; }
-.pr-empty code { font-family: var(--font-mono); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 6px; }
+.pr-empty code, .pr-error code { font-family: var(--font-mono); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 6px; }
+.pr-error { margin: 8px 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, #e3b75f 55%, transparent); border-radius: 8px; color: var(--fg); font-size: 12px; }
+.pr-error p, .pr-stage-details p { margin: 3px 0; }
+.pr-scope { margin: 10px 0; color: var(--muted); font-size: 12px; }
+.pr-closed-state { font-size: 12px; font-weight: 600; color: var(--accent); margin: 6px 0; }
+.pr-lifecycle { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 5px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.pr-deployments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.pr-stage { flex: 1 1 145px; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: 12px; }
+.pr-stage summary { cursor: pointer; }
+.pr-stage summary strong { color: var(--fg); margin-right: 4px; }
+.pr-stage-deployed { color: #94c47f; }
+.pr-stage-failed { color: #ea8466; }
+.pr-stage-pending, .pr-stage-running { color: #e3b75f; }
+.pr-stage-details { margin-top: 6px; overflow-wrap: anywhere; }
+.pr-stage-note { margin: 6px 0 0; overflow-wrap: anywhere; }
+.pr-stage-details a { color: var(--accent); display: inline-flex; gap: 4px; align-items: center; }

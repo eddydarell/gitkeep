@@ -17,6 +17,8 @@ import { UsageTracker } from "./usage.js";
 import { assignAgentNames, pickAgentName } from "./names.js";
 import { collectRepoFacts } from "./facts.js";
 import { PrPoller } from "./github/pr/poller.js";
+import { createDeploymentTracker } from "./github/pr/deployments.js";
+import { parseEnvironmentMappings } from "./github/pr/deployment-config.js";
 import { registerPrRoutes, onPrEvents } from "./github/pr/routes.js";
 import { registerBalladRoutes } from "./ballad/routes.js";
 import { createStatsService, registerStatsRoutes, onStatsEvents, type StatsService } from "./stats/index.js";
@@ -734,6 +736,11 @@ app.post("/api/notifications", async (req, res) => {
 
 app.use("/api/stats", (req, res, next) => (stats ? next() : res.status(503).json({ error: "Stats are loading" })));
 const prPoller = new PrPoller({
+  deploymentTracker: createDeploymentTracker({
+    environmentNames: parseEnvironmentMappings(process.env.GITKEEP_PR_ENVIRONMENTS),
+    loadMilestones: async () => (await readStore()).prDeploymentMilestones,
+    saveMilestones: async (milestones) => { await updateStore((store) => { store.prDeploymentMilestones = milestones; }); },
+  }),
   loadSeen: async () => (await readStore()).prSeen,
   saveSeen: async (keys: string[]) => { await updateStore((store) => { store.prSeen = keys; }); },
 });

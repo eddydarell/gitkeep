@@ -18,7 +18,7 @@ export function effectiveMergeable(mergeable: Mergeable, last?: Mergeable): Merg
 }
 
 export function classify(pr: ClassifyInput): PrFlags {
-  const open = pr.role !== "merged";
+  const open = pr.role !== "merged" && pr.role !== "closed";
   const mine = pr.role === "authored";
   const mergeable = effectiveMergeable(pr.mergeable, pr.lastKnownMergeable);
   const conflict = open && mine && (mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY");

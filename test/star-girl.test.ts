@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
 import { DEMO_ANNOUNCEMENTS, DEMO_PRS } from "../src/demoPrs.js";
 import type { Announcement, PrDashboard } from "../src/prTypes.js";
 import {
-  AnnouncementQueue, BUBBLE_GAP, cleanLine, nextAmbientDelay, parsePrEvent, pickAmbient, statusChips, tabCounts, tabItems,
+  AnnouncementQueue, BUBBLE_GAP, cleanLine, closedStateLabel, deploymentStages, evidenceUrl, nextAmbientDelay, parsePrEvent, pickAmbient, statusChips, tabCounts, tabItems,
 } from "../src/starGirlLogic.js";
 
-const empty: PrDashboard = { ...DEMO_PRS, needsAttention: [], mine: [], conflicts: [], withComments: [], reviewRequests: [], merged: [] };
+const empty: PrDashboard = { ...DEMO_PRS, needsAttention: [], mine: [], conflicts: [], withComments: [], reviewRequests: [], merged: [], closed: [] };
 const [first, second, third] = DEMO_ANNOUNCEMENTS;
 
 test("announcements are spoken one at a time, spaced apart", () => {
@@ -52,9 +55,69 @@ test("tabs group the dashboard, with review requests under Needs you", () => {
   const needs = tabItems(DEMO_PRS, "needs");
   assert.equal(needs.length, new Set(needs.map((item) => item.id)).size);
   assert.ok(DEMO_PRS.reviewRequests.every((item) => needs.some((entry) => entry.id === item.id)));
-  assert.deepEqual(tabCounts(null), { needs: 0, mine: 0, conflicts: 0, comments: 0 });
+  assert.deepEqual(tabCounts(null), { needs: 0, mine: 0, conflicts: 0, comments: 0, closed: 0 });
   assert.equal(tabItems(DEMO_PRS, "conflicts").length, DEMO_PRS.conflicts.length);
   assert.equal(tabItems(DEMO_PRS, "mine")[0].updatedAt >= tabItems(DEMO_PRS, "mine")[1].updatedAt, true);
+});
+
+test("closed tab sorts by close time and deployment stages do not invent evidence", () => {
+  const closed = tabItems(DEMO_PRS, "closed");
+  assert.equal(closed.length, 4);
+  assert.equal(tabCounts(DEMO_PRS).closed, 4);
+  assert.equal(closed[0].id, DEMO_PRS.closed[0].id);
+  assert.equal(closedStateLabel(closed[0]), "Merged");
+  assert.equal(closedStateLabel(closed[3]), "Closed without merging");
+  assert.deepEqual(deploymentStages({ ...closed[0], deployments: [closed[0].deployments![1]] }).map(({ environment, status }) => [environment, status]), [
+    ["dev", "unknown"], ["qa", "deployed"], ["prd", "unknown"],
+  ]);
+  assert.deepEqual(deploymentStages({ ...closed[3], deployments: undefined }).map((stage) => stage.status), ["unknown", "unknown", "unknown"]);
+  assert.deepEqual(deploymentStages(closed[3]).map((stage) => stage.status), ["not-applicable", "not-applicable", "not-applicable"]);
+  assert.equal(closedStateLabel({ ...closed[0], state: "CLOSED" }), "Closed without merging");
+  assert.equal(closedStateLabel({ ...closed[0], role: "closed", state: undefined, mergedAt: null }), "Closed status unknown");
+});
+
+test("deployment evidence links accept only absolute HTTP(S) URLs", () => {
+  assert.equal(evidenceUrl("https://logs.example.com/run/42"), "https://logs.example.com/run/42");
+  assert.equal(evidenceUrl("http://logs.example.com/run/42"), "http://logs.example.com/run/42");
+  for (const url of ["javascript:alert(1)", " JAVASCRIPT:alert(1)", "data:text/html,hi", "/relative", "not a url", ""]) {
+    assert.equal(evidenceUrl(url), null);
+  }
+  assert.equal(evidenceUrl(null), null);
+});
+
+test("closed details and non-blocking errors render accessible evidence", async () => {
+  const vite = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
+  try {
+    const { PrPanel, ClosedDetails, ClosedScope } = await vite.ssrLoadModule("/src/components/PrPanel.tsx");
+    const details = renderToStaticMarkup(createElement(ClosedDetails, { item: DEMO_PRS.closed[0] }));
+    assert.match(details, /<details/);
+    assert.match(details, /DEV<\/strong>.*Reached/);
+    assert.match(details, /historical evidence/);
+    assert.match(details, /View deployment evidence/);
+    assert.match(details, /Evidence time:/);
+    assert.match(details, /Merge SHA:.*a1b2c3d4e5f6/);
+    const unsafe = renderToStaticMarkup(createElement(ClosedDetails, { item: { ...DEMO_PRS.closed[0], deployments: [{ ...DEMO_PRS.closed[0].deployments![0], url: "javascript:alert(1)" }] } }));
+    assert.doesNotMatch(unsafe, /href="javascript:/i);
+    assert.match(unsafe, /Evidence link unavailable/);
+    const failed = renderToStaticMarkup(createElement(ClosedDetails, { item: DEMO_PRS.closed[2] }));
+    assert.match(failed, /QA<\/strong>.*Failed/);
+    assert.match(failed, /PRD<\/strong>.*Unknown/);
+    assert.match(failed, /<\/details><p class="pr-stage-note">No production deployment evidence available\.<\/p>/);
+    const unmerged = renderToStaticMarkup(createElement(ClosedDetails, { item: DEMO_PRS.closed[3] }));
+    assert.match(unmerged, /Closed without merging/);
+    assert.match(unmerged, /Not applicable/);
+    const scope = renderToStaticMarkup(createElement(ClosedScope, { dashboard: { ...empty, closedWindowDays: undefined, closedTruncated: true } }));
+    assert.match(scope, /last 30 days/);
+    assert.match(scope, /Results are capped/);
+    assert.match(scope, /not that it is currently active/);
+    const panel = renderToStaticMarkup(createElement(PrPanel, { dashboard: { ...DEMO_PRS, error: { code: "network", message: "Refresh failed" } }, onClose: () => {}, onRefresh: async () => {} }));
+    assert.match(panel, /Refresh failed/);
+    assert.match(panel, /may be incomplete or out of date/);
+    assert.match(panel, /Cache the market stall inventory/);
+    assert.match(panel, />Closed/);
+  } finally {
+    await vite.close();
+  }
 });
 
 test("status chips and speech cleaning", () => {

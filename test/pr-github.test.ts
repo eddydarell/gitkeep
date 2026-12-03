@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classify } from "../server/github/pr/classify.js";
-import { buildDashboard, buildSearches } from "../server/github/pr/client.js";
+import { buildDashboard, buildSearches, DASHBOARD_QUERY } from "../server/github/pr/client.js";
 import { diffDashboards, pruneSeen } from "../server/github/pr/diff.js";
 import { PrPoller } from "../server/github/pr/poller.js";
 import { resolveToken } from "../server/github/pr/token.js";
@@ -33,6 +33,15 @@ const node = (id: string, over: Record<string, unknown> = {}) => ({
   reviewThreads: { totalCount: 0, nodes: [] },
   reviewRequests: { nodes: [] },
   statusCheckRollup: { state: "SUCCESS" },
+  state: "CLOSED",
+  createdAt: "2025-12-01T00:00:00Z",
+  closedAt: "2026-01-01T00:00:00Z",
+  mergedAt: null,
+  mergedBy: null,
+  mergeCommit: null,
+  baseRefName: "main",
+  reviews: { nodes: [] },
+  assignees: { nodes: [] },
   ...over,
 });
 const empty = { nodes: [] };
@@ -42,6 +51,8 @@ const data = (over: Record<string, unknown> = {}) => ({
   review: empty,
   reviewed: empty,
   merged: empty,
+  closed: { nodes: [], pageInfo: { hasNextPage: false } },
+  closedReviewed: { nodes: [], pageInfo: { hasNextPage: false } },
   ...over,
 });
 
@@ -69,7 +80,152 @@ test("buildDashboard carries mergeable and partial lists", () => {
   const partial = buildDashboard({ viewer: { login: "me" }, authored: null, review: empty, reviewed: empty, merged: empty }, first);
   assert.equal(partial.partial, true);
   assert.equal(partial.dashboard.mine.length, 1);
+  const nestedRollup = buildDashboard(data({ authored: { nodes: [node("checks", {
+    latestCommit: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] },
+  })] } }), null).dashboard.mine[0];
+  assert.equal(nestedRollup.rollupState, "FAILURE");
+  assert.equal(nestedRollup.flags.ciFailed, true);
   assert.match(buildSearches(["acme"], Date.UTC(2026, 0, 15)).merged, /org:acme.*merged:>=2026-01-01|merged:>=2026-01-01.*org:acme/);
+});
+
+test("closed searches are org-scoped, bounded to 30 days, and use valid commit rollup fields", () => {
+  const searches = buildSearches(["acme", "other"], Date.UTC(2026, 0, 15));
+  assert.match(searches.closed, /is:pr is:closed involves:@me closed:>=2025-12-16 sort:updated-desc/);
+  assert.match(searches.closed, /org:acme/);
+  assert.match(searches.closed, /org:other/);
+  assert.match(searches.closedReviewed, /is:pr is:closed reviewed-by:@me closed:>=2025-12-16 sort:updated-desc/);
+  assert.match(searches.closedReviewed, /org:acme/);
+  assert.match(DASHBOARD_QUERY, /closedReviewed: search\(type: ISSUE, query: \$closedReviewed, first: 50\)/);
+  assert.match(DASHBOARD_QUERY, /pageInfo \{ hasNextPage \}/);
+  assert.match(DASHBOARD_QUERY, /latestCommit: commits\(last: 1\) \{ nodes \{ commit \{ statusCheckRollup \{ state \} \} \} \}/);
+  assert.doesNotMatch(DASHBOARD_QUERY, /\n\s+statusCheckRollup \{ state \}/);
+});
+
+test("closed lifecycle fields and viewer involvement normalize safely", () => {
+  const closed = node("c", {
+    author: { login: "alice" },
+    state: "CLOSED",
+    createdAt: "2025-12-01T00:00:00Z",
+    closedAt: "2026-01-02T00:00:00Z",
+    mergedAt: null,
+    mergedBy: null,
+    mergeCommit: null,
+    baseRefName: "release",
+    reviews: { nodes: [{ author: { login: "me" }, state: "APPROVED" }] },
+    assignees: { nodes: [{ login: "bob" }] },
+    mergeable: "CONFLICTING",
+    mergeStateStatus: "DIRTY",
+    reviewDecision: "CHANGES_REQUESTED",
+    statusCheckRollup: { state: "FAILURE" },
+  });
+  const merged = node("m", {
+    author: { login: "alice" },
+    state: "MERGED",
+    mergedAt: "2026-01-03T00:00:00Z",
+    mergedBy: { login: "me" },
+    mergeCommit: { oid: "abc123" },
+    reviews: { nodes: [] },
+    assignees: { nodes: [{ login: "me" }] },
+  });
+  const dashboard = buildDashboard(data({ closed: { nodes: [closed, merged], pageInfo: { hasNextPage: false } } }), null).dashboard;
+  const [unmerged, mergedItem] = dashboard.closed;
+  assert.equal(dashboard.closedWindowDays, 30);
+  assert.equal(unmerged.state, "CLOSED");
+  assert.equal(unmerged.createdAt, closed.createdAt);
+  assert.equal(unmerged.closedAt, closed.closedAt);
+  assert.equal(unmerged.mergedBy, null);
+  assert.equal(unmerged.mergeCommitOid, null);
+  assert.equal(unmerged.baseRefName, "release");
+  assert.deepEqual(unmerged.involvement, ["reviewer"]);
+  assert.deepEqual(unmerged.deployments?.map((d) => d.status), ["not-applicable", "not-applicable", "not-applicable"]);
+  assert.deepEqual(unmerged.flags, {
+    conflict: false,
+    ciFailed: false,
+    changesRequested: false,
+    approved: false,
+    readyToMerge: false,
+    unresolvedThreads: false,
+    needsMyReview: false,
+  });
+  assert.equal(mergedItem.state, "MERGED");
+  assert.equal(mergedItem.mergeCommitOid, "abc123");
+  assert.deepEqual(mergedItem.involvement, ["assignee"]);
+  assert.deepEqual(mergedItem.deployments?.map((d) => d.status), ["unknown", "unknown", "unknown"]);
+  assert.ok(mergedItem.deployments?.every((d) => d.description === "Deployment evidence not loaded"));
+  assert.deepEqual(buildDashboard(data({ closed: { nodes: [node("author", { author: { login: "me" } })], pageInfo: { hasNextPage: false } } }), null).dashboard.closed[0].involvement, ["author"]);
+  assert.deepEqual(buildDashboard(data({ closed: { nodes: [node("participant", { author: { login: "alice" } })], pageInfo: { hasNextPage: false } } }), null).dashboard.closed[0].involvement, ["participant"]);
+});
+
+test("closed searches dedupe and mark any truncated source or combined overflow", () => {
+  const duplicate = node("duplicate", { updatedAt: "2026-01-03T00:00:00Z" });
+  const other = node("other", { updatedAt: "2026-01-02T00:00:00Z" });
+  const deduped = buildDashboard(data({
+    closed: { nodes: [duplicate, other], pageInfo: { hasNextPage: false } },
+    closedReviewed: { nodes: [node("duplicate", { title: "review duplicate" })], pageInfo: { hasNextPage: false } },
+  }), null).dashboard;
+  assert.deepEqual(deduped.closed.map((pr) => pr.id), ["duplicate", "other"]);
+  assert.equal(deduped.closed[0].title, "t");
+  assert.equal(deduped.closedTruncated, false);
+
+  const overflow = Array.from({ length: 51 }, (_, i) => node(`pr-${i}`, { updatedAt: `2026-01-${String(31 - (i % 28)).padStart(2, "0")}T00:00:00Z` }));
+  const truncated = buildDashboard(data({
+    closed: { nodes: overflow, pageInfo: { hasNextPage: false } },
+    closedReviewed: { nodes: [], pageInfo: { hasNextPage: false } },
+  }), null).dashboard;
+  assert.equal(truncated.closed.length, 50);
+  assert.equal(truncated.closedTruncated, true);
+
+  const pageTruncated = buildDashboard(data({ closed: { nodes: [duplicate], pageInfo: { hasNextPage: true } } }), null).dashboard;
+  assert.equal(pageTruncated.closedTruncated, true);
+});
+
+test("partial closed searches retain prior entries only for the same viewer", () => {
+  const previous = buildDashboard(data({ closed: { nodes: [node("old")], pageInfo: { hasNextPage: false } } }), null).dashboard;
+  const partial = buildDashboard(data({
+    closed: { nodes: [node("new")], pageInfo: { hasNextPage: false } },
+    closedReviewed: null,
+  }), previous);
+  assert.equal(partial.partial, true);
+  assert.deepEqual(new Set(partial.dashboard.closed.map((pr) => pr.id)), new Set(["new", "old"]));
+
+  const nestedFailure = buildDashboard(data({
+    closed: { nodes: [{ id: "incomplete", title: "partial" }], pageInfo: { hasNextPage: false } },
+    closedReviewed: { nodes: [], pageInfo: { hasNextPage: false } },
+  }), previous);
+  assert.equal(nestedFailure.partial, true);
+  assert.ok(nestedFailure.dashboard.closed.some((pr) => pr.id === "old"));
+
+  const otherAccount = buildDashboard(data({
+    viewer: { login: "bob" },
+    authored: null,
+    closed: null,
+    closedReviewed: null,
+  }), previous);
+  assert.equal(otherAccount.dashboard.viewer?.login, "bob");
+  assert.equal(otherAccount.dashboard.mine.length, 0);
+  assert.equal(otherAccount.dashboard.closed.length, 0);
+});
+
+test("closed review search proves reviewer involvement beyond the bounded review history", () => {
+  const pr = node("old-review", { author: { login: "alice" }, reviews: { nodes: [] } });
+  const dashboard = buildDashboard(data({
+    closed: { nodes: [pr], pageInfo: { hasNextPage: false } },
+    closedReviewed: { nodes: [pr], pageInfo: { hasNextPage: false } },
+  }), null).dashboard;
+  assert.equal(dashboard.closed.length, 1);
+  assert.deepEqual(dashboard.closed[0].involvement, ["reviewer"]);
+});
+
+test("partial closed nodes preserve previously loaded lifecycle fields", () => {
+  const pr = node("same", { state: "MERGED", mergeCommit: { oid: "merge-sha" }, mergedAt: "2026-01-03T00:00:00Z" });
+  const first = buildDashboard(data({ closed: { nodes: [pr], pageInfo: { hasNextPage: false } } }), null).dashboard;
+  const partial = buildDashboard(data({ closed: { nodes: [{ id: "same", title: "partial" }], pageInfo: { hasNextPage: false } } }), first);
+  assert.equal(partial.partial, true);
+  assert.equal(partial.dashboard.closed[0].mergeCommitOid, "merge-sha");
+  assert.equal(partial.dashboard.closed[0].state, "MERGED");
+  const nestedError = buildDashboard(data({ closed: { nodes: [{ ...pr, mergeCommit: null }], pageInfo: { hasNextPage: false } } }), first, undefined, [{ path: ["closed", "nodes", 0, "mergeCommit"], message: "unavailable" }]);
+  assert.equal(nestedError.partial, true);
+  assert.equal(nestedError.dashboard.closed[0].mergeCommitOid, "merge-sha");
 });
 
 test("diff announces only new transitions", () => {

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { fetchDashboard, GithubError, parseOrgs, type Transport } from "./client.js";
 import { diffDashboards, pruneSeen } from "./diff.js";
+import { createDeploymentTracker } from "./deployments.js";
 import { emptyDashboard, type Announcement, type PrDashboard, type PrDashboardError } from "./model.js";
 import { resolveToken, type TokenResult } from "./token.js";
 
@@ -13,6 +14,7 @@ export interface PrPollerOptions {
   transport?: Transport;
   now?: () => number;
   maxBackoffMs?: number;
+  deploymentTracker?: { enrich(token: string, dashboard: PrDashboard): Promise<PrDashboard> };
 }
 
 export interface PrPoller {
@@ -32,12 +34,14 @@ export class PrPoller extends EventEmitter {
   private readonly intervalMs: number;
   private readonly orgs: string[];
   private readonly now: () => number;
+  private readonly deploymentTracker: { enrich(token: string, dashboard: PrDashboard): Promise<PrDashboard> };
 
   constructor(private readonly opts: PrPollerOptions = {}) {
     super();
     this.intervalMs = opts.intervalMs ?? Number(process.env.GITKEEP_PR_INTERVAL_MS ?? 60_000);
     this.orgs = parseOrgs(opts.orgs ?? process.env.GITKEEP_GH_ORGS);
     this.now = opts.now ?? Date.now;
+    this.deploymentTracker = opts.deploymentTracker ?? createDeploymentTracker();
   }
 
   get latest(): PrDashboard | null {
@@ -106,7 +110,7 @@ export class PrPoller extends EventEmitter {
       const previous = this.dashboard?.error ? { ...this.dashboard, error: undefined } : this.dashboard;
       const res = await fetchDashboard(tok.token, { orgs: this.orgs, previous, transport: this.opts.transport, now: this.now() });
       this.failures = 0;
-      const next = res.dashboard;
+      const next = await this.deploymentTracker.enrich(tok.token, res.dashboard);
       if (res.partial) next.error = { code: "graphql", message: "GitHub returned partial data" };
       const rl = res.rateLimit;
       this.pausedUntil =

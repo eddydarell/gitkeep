@@ -1,12 +1,13 @@
-import type { Announcement, PrDashboard, PrItem } from "./prTypes";
+import type { Announcement, DeploymentEnvironment, PrDashboard, PrDeployment, PrItem } from "./prTypes";
 
-export type PrTab = "needs" | "mine" | "conflicts" | "comments";
+export type PrTab = "needs" | "mine" | "conflicts" | "comments" | "closed";
 
 export const PR_TABS: ReadonlyArray<{ key: PrTab; label: string }> = [
   { key: "needs", label: "Needs you" },
   { key: "mine", label: "My PRs" },
   { key: "conflicts", label: "Conflicts" },
   { key: "comments", label: "Comments" },
+  { key: "closed", label: "Closed" },
 ];
 
 /** Seconds between two speech bubbles. */
@@ -30,6 +31,10 @@ export function tabItems(dashboard: PrDashboard | null, tab: PrTab): PrItem[] {
     case "mine": return [...dashboard.mine].sort(byRecent);
     case "conflicts": return [...dashboard.conflicts].sort(byRecent);
     case "comments": return [...dashboard.withComments].sort(byRecent);
+    case "closed": return [...(dashboard.closed ?? [])].sort((a, b) => {
+      const time = (item: PrItem) => Date.parse(item.closedAt ?? item.mergedAt ?? item.updatedAt) || 0;
+      return time(b) - time(a);
+    });
   }
 }
 
@@ -39,7 +44,34 @@ export function tabCounts(dashboard: PrDashboard | null): Record<PrTab, number> 
     mine: tabItems(dashboard, "mine").length,
     conflicts: tabItems(dashboard, "conflicts").length,
     comments: tabItems(dashboard, "comments").length,
+    closed: tabItems(dashboard, "closed").length,
   };
+}
+
+/** Deployment logs may be off-site, but must never become executable or relative links. */
+export function evidenceUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Return all stages without inferring deployment success from a merge or another stage. */
+export function deploymentStages(item: PrItem): PrDeployment[] {
+  const environments: DeploymentEnvironment[] = ["dev", "qa", "prd"];
+  return environments.map((environment) => item.deployments?.find((stage) => stage.environment === environment) ?? {
+    environment, status: "unknown", description: "No deployment evidence available.", url: null, updatedAt: null,
+  });
+}
+
+export function closedStateLabel(item: PrItem): string {
+  if (item.state === "MERGED") return "Merged";
+  if (item.state === "CLOSED") return "Closed without merging";
+  if (item.mergedAt || item.role === "merged") return "Merged";
+  return "Closed status unknown";
 }
 
 /** How many PRs are waiting on the viewer. */
