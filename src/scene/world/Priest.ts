@@ -7,6 +7,7 @@ import type { WorldContext } from "./context";
 import { graveSites } from "./graves";
 import { scatterSeed } from "./seed";
 import { pickVerse } from "./verses";
+import { cleanLine } from "../../starGirlLogic";
 
 const ID = "village-priest";
 const PET_RANGE = 2.5;
@@ -44,10 +45,20 @@ export class Priest {
   private drop = 0;
   private readonly petted = new Map<string, number>();
   private readonly flame = new THREE.Vector3();
+  private readonly news: string[] = [];
+  private nextNews = 0;
 
   constructor(private readonly ctx: WorldContext) {
     this.angle = ctx.random() * Math.PI * 2;
     ctx.onClick((click) => this.handleClick(click));
+  }
+
+  announce(text: string) {
+    const line = cleanLine(text);
+    if (line && !this.news.includes(line)) {
+      this.news.push(line);
+      if (this.news.length > 8) this.news.shift();
+    }
   }
 
   private get home(): Vec2 {
@@ -163,6 +174,10 @@ export class Priest {
     if (actor.mode !== "tending" || actor.fadeTarget === 0) return;
     this.updateLantern(actor, delta);
     this.pose(actor, delta, now);
+    if (!ctx.underAttack && this.state !== "praying" && now >= this.nextNews && this.news.length) {
+      ctx.say(actor, this.news.shift()!, 5500);
+      this.nextNews = now + 6;
+    }
     if (this.state === "praying") actor.faceTarget = ctx.cameraPosition;
 
     const sheltered = ctx.phase === "night" || ctx.raining || ctx.underAttack;

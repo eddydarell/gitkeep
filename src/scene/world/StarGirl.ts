@@ -16,6 +16,8 @@ export class StarGirl {
   private actor: Actor | null = null;
   private dashboard: PrDashboard | null = null;
   private readonly queue = new AnnouncementQueue();
+  private readonly statusNews: string[] = [];
+  private connectionFailed = false;
   private nextAmbient = 0;
   private nextNote = 0;
   private nextSpawnAt = 0;
@@ -24,7 +26,7 @@ export class StarGirl {
   private cheerFrom = 0;
   private readonly at = new THREE.Vector3();
 
-  constructor(private readonly ctx: WorldContext, private readonly onClick: () => void) {
+  constructor(private readonly ctx: WorldContext, private readonly onClick: () => void, private readonly onNews?: () => void) {
     ctx.onClick((click) => {
       if (click.actor?.id !== STAR_GIRL_ID || !this.actor || this.actor.disposed) return false;
       this.cheer(ctx.now(), 1.2);
@@ -36,6 +38,15 @@ export class StarGirl {
 
   setDashboard(dashboard: PrDashboard | null) {
     this.dashboard = dashboard;
+    if (!dashboard) return;
+    if (dashboard.error && !this.connectionFailed) {
+      this.connectionFailed = true;
+      this.statusNews.push("GitHub connection needs attention");
+    } else if (!dashboard.error && this.connectionFailed) {
+      this.connectionFailed = false;
+      this.statusNews.push("GitHub connection restored");
+    }
+    if (this.statusNews.length > 8) this.statusNews.splice(0, this.statusNews.length - 8);
   }
 
   announce(list: Announcement[]) {
@@ -98,9 +109,17 @@ export class StarGirl {
     }
 
     if (ctx.underAttack) return;
+    if (this.statusNews.length && now >= this.queue.nextSlot) {
+      this.speak(actor, this.statusNews.shift()!, now);
+      this.onNews?.();
+      this.queue.hold(now + BUBBLE_GAP);
+      this.nextAmbient = Math.max(this.nextAmbient, now + 30);
+      return;
+    }
     const news = this.queue.take(now);
     if (news) {
       this.speak(actor, news.text, now);
+      this.onNews?.();
       actor.object.getWorldPosition(this.at);
       ctx.sound("girlChuckle", { x: this.at.x, z: this.at.z });
       this.nextAmbient = Math.max(this.nextAmbient, now + 30);

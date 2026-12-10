@@ -16,6 +16,9 @@ test("tool names are allowlisted and bounded", () => {
 test("only recognizable state transitions enter the chronicle", () => {
   assert.equal(stateForEvent("session.execution.started"), "working");
   assert.equal(stateForEvent("permission.asked"), "attention");
+  assert.equal(stateForEvent("form.created"), "attention");
+  assert.equal(stateForEvent("form.replied"), "working");
+  assert.equal(stateForEvent("form.cancelled"), "working");
   assert.equal(stateForEvent("session.execution.succeeded"), "complete");
   assert.equal(stateForEvent("session.text.delta"), null);
 });

@@ -56,6 +56,24 @@ test("assetForAgent keeps the built-in mapping without overrides", () => {
   assert.equal(assetForAgent(agent({ kind: "villager", role: "?" })), "/models/farmer-base.glb");
 });
 
+test("foreign agents randomly choose one of four models and keep it through updates", () => {
+  const expected = ["time-traveler", "tourist", "jogger", "teenager"];
+  for (const [index, model] of expected.entries()) {
+    const visitor = agent({ foreign: true });
+    const file = assetForAgent(visitor, () => (index + 0.5) / expected.length);
+    assert.equal(file, `/models/${model}.glb`);
+    visitor.role = "Plan";
+    assert.equal(assetForAgent(visitor, () => 0), file);
+    visitor.foreign = false;
+    assert.equal(assetForAgent(visitor), "/models/strategist-base.glb");
+    visitor.foreign = true;
+    assert.equal(assetForAgent(visitor, () => 0), file);
+  }
+  const newSpawn = agent({ foreign: true });
+  assert.equal(assetForAgent(newSpawn, () => 0.99), "/models/teenager.glb");
+  assert.equal(assetForAgent(agent({ kind: "villager", role: "Baker", foreign: true })), "/models/older-woman-with-a-basket-base.glb");
+});
+
 test("Build, Plan and other named agents each get their own model", () => {
   const build = assetForAgent(agent({ role: "build" }));
   const plan = assetForAgent(agent({ role: "Plan" }));

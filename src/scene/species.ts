@@ -3,7 +3,7 @@ import type { Agent } from "../types";
 export type SpeciesKey =
   | "agent" | "apprentice" | "villager" | "soldier"
   | "cat" | "rat" | "pigeon" | "chicken" | "fox" | "hare" | "bear" | "dragon" | "wolf" | "stag" | "crow" | "butterfly" | "dog" | "owl" | "santa" | "reindeer" | "creature"
-  | "dryad" | "elfmage" | "boar" | "colossus" | "frog" | "giantfrog" | "duck" | "cricket";
+  | "dryad" | "elfmage" | "boar" | "colossus" | "frog" | "giantfrog" | "duck" | "cricket" | "prince";
 
 export interface Species {
   key: SpeciesKey;
@@ -51,6 +51,7 @@ export const SPECIES: Record<SpeciesKey, Species> = {
   giantfrog: { key: "giantfrog", height: 0.3, radius: 0.12, walk: 0.4, run: 1.4, turn: 10, accel: 7, priority: 2 },
   duck: { key: "duck", height: 0.5, radius: 0.12, walk: 0.5, run: 1.4, turn: 8, accel: 5, priority: 3 },
   cricket: { key: "cricket", height: 0.2, radius: 0.05, walk: 0.35, run: 1.8, turn: 14, accel: 9, priority: 1 },
+  prince: { key: "prince", height: 1.8, radius: 0.32, walk: 1.1, run: 3.4, turn: 5, accel: 4, priority: 30 },
   creature: { key: "creature", height: 0.7, radius: 0.22, walk: 0.9, run: 3.2, turn: 6, accel: 5, priority: 15 },
 };
 
@@ -58,6 +59,7 @@ export function speciesFor(agent: Pick<Agent, "role" | "name" | "kind"> & { appr
   if (agent.kind === "agent") return agent.apprentice ? SPECIES.apprentice : SPECIES.agent;
   const identity = `${agent.role} ${agent.name}`.toLowerCase();
   if (agent.kind === "villager") {
+    if (/\bfrog prince\b/.test(identity)) return SPECIES.prince;
     if (identity.includes("dryad")) return SPECIES.dryad;
     if (identity.includes("elf mage")) return SPECIES.elfmage;
     return agent.soldier || identity.includes("soldier") ? SPECIES.soldier : SPECIES.villager;

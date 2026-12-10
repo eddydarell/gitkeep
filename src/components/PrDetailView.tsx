@@ -16,10 +16,11 @@ interface PrDetailViewProps {
   /** The demo realm has no GitHub to ask. */
   demo?: boolean;
   onBack: () => void;
+  onVisit?: () => void;
 }
 
 /** A pull request opened from the list: what the dashboard already knows at once, and the rest from GitHub. */
-export function PrDetailView({ item, demo, onBack }: PrDetailViewProps) {
+export function PrDetailView({ item, demo, onBack, onVisit }: PrDetailViewProps) {
   const [detail, setDetail] = useState<PrDetail | null>(null);
   const [error, setError] = useState("");
 
@@ -120,7 +121,7 @@ export function PrDetailView({ item, demo, onBack }: PrDetailViewProps) {
           )}
         </>
       )}
-      <a className="prd-open" href={item.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />Open on GitHub</a>
+      <a className="prd-open" href={item.url} target="_blank" rel="noopener noreferrer" onClick={onVisit}><ExternalLink size={14} />Open on GitHub</a>
     </div>
   );
 }

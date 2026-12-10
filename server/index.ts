@@ -10,21 +10,27 @@ import { dirname, join } from "node:path";
 import { platform } from "node:os";
 import type { Agent, ChronicleEntry, GitCommit, HarnessId, HarnessInfo, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
-import { createOpenCodeSession, discoverOpenCode, loadModelPrices, promptOpenCodeSession, reconcileVillage, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
-import { registry, type VillageDirectory } from "./harness/registry.js";
-import { safeEventSummary, stateForEvent } from "./privacy.js";
+import { createOpenCodeSession, discoverOpenCode, exportOpenCodeMessages, loadModelPrices, promptOpenCodeSession, reconcileVillage, reconcileUniversal, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { extractFailureContext, type FailureContext } from "./failure-context.js";
+import { matchVillageDirectory, registry, type VillageDirectory } from "./harness/registry.js";
+import { safeEventSummary, safeToolName, stateForEvent } from "./privacy.js";
 import { interpretEvent } from "./events.js";
 import { UsageTracker } from "./usage.js";
 import { assignAgentNames, pickAgentName } from "./names.js";
 import { collectRepoFacts } from "./facts.js";
 import { PrPoller } from "./github/pr/poller.js";
+import { acknowledgePrActivity, observePrActivity, rebaselineDeploymentMapping, rebaselineRepositoryScope, trackedPrs } from "./github/pr/activity.js";
+import type { Announcement, DeploymentEnvironment } from "./github/pr/model.js";
 import { createDeploymentTracker } from "./github/pr/deployments.js";
-import { parseEnvironmentMappings } from "./github/pr/deployment-config.js";
-import { registerPrRoutes, onPrEvents } from "./github/pr/routes.js";
+import { parseEnvironmentMappings, suggestEnvironments } from "./github/pr/deployment-config.js";
+import { fetchEnvironmentNames } from "./github/pr/environment-discovery.js";
+import { resolveToken } from "./github/pr/token.js";
+import { PrSeenConflict, registerPrRoutes, onPrEvents } from "./github/pr/routes.js";
 import { ConnectorManager } from "./mcp/manager.js";
 import { registerSignalRoutes, onSignalEvents } from "./mcp/routes.js";
 import { registerBalladRoutes } from "./ballad/routes.js";
 import { createStatsService, registerStatsRoutes, onStatsEvents, type StatsService } from "./stats/index.js";
+import { registerSettingsRoutes } from "./settings/routes.js";
 import { registerSpotifyRoutes } from "./spotify/routes.js";
 import { createPomodoroStore, registerPomodoroRoutes } from "./pomodoro/routes.js";
 
@@ -70,6 +76,18 @@ function broadcast(payload: unknown) {
   const line = `data: ${JSON.stringify(payload)}\n\n`;
   clients.forEach((client) => client.write(line));
 }
+
+// Short-lived handoff to the graveyard. Full details are stored only with the local grave, not in the chronicle.
+const failureContexts = new Map<string, { at: number; result: Promise<FailureContext> }>();
+const failureKey = (sessionId: string, at: number) => JSON.stringify([sessionId, at]);
+app.get("/api/grave-context", async (req, res) => {
+  const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId : "";
+  const at = Number(req.query.at);
+  const entry = failureContexts.get(failureKey(sessionId, at));
+  res.setHeader("Cache-Control", "no-store");
+  if (!entry || Date.now() - entry.at > 24 * 60 * 60 * 1000) return res.status(404).json({ error: "Failure details unavailable" });
+  return res.json(await entry.result);
+});
 
 const toolCalls = new Map<string, string>();
 let usageTracker: UsageTracker | null = null;
@@ -124,7 +142,8 @@ async function ensurePrices() {
 
 async function currentSnapshot() {
   const active = await tracker();
-  return snapshot(setup, currentMode === "demo" ? agents : [...agents, ...externalAgents], currentMode, playbackDelayMs, active.summary(), await harnessInfos());
+  const universalMode = (await readStore()).universalMode;
+  return snapshot(setup, currentMode === "demo" && !universalMode ? [] : [...agents, ...externalAgents], currentMode, playbackDelayMs, active.summary(), await harnessInfos());
 }
 
 async function harnessInfos(): Promise<HarnessInfo[]> {
@@ -139,7 +158,7 @@ async function harnessEnabled(id: HarnessId) {
 /** Folds sessions from the read-only harnesses into agents for the registered villages. */
 async function updateExternalAgents() {
   const active = await tracker();
-  const found = registry.agents(villageDirectories);
+  const found = registry.agents(villageDirectories, Date.now(), (await readStore()).universalMode);
   const previous = externalAgents;
   const named = assignAgentNames([...agents, ...found], [...agents, ...previous]).slice(agents.length);
   externalAgents = named.map((agent) => {
@@ -163,12 +182,15 @@ async function updateAllVillages() {
       const directory = block.match(/^worktree (.+)$/m)?.[1];
       const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? village.branch;
       if (directory) directories.push({ villageId: village.id, path: directory, branch });
-      return directory && openCodeOn ? reconcileVillage(village, directory, branch, previousAgents) : Promise.resolve([]);
+      return directory && openCodeOn && !store.universalMode ? reconcileVillage(village, directory, branch, previousAgents) : Promise.resolve([]);
     });
     return (await Promise.all(requests)).flat();
   }));
   villageDirectories = directories;
-  agents = assignAgentNames(results.flat(), previousAgents).map((agent) => {
+  const discovered = store.universalMode && openCodeOn
+    ? await reconcileUniversal(previousAgents, (directory) => matchVillageDirectory(directory, directories))
+    : results.flat();
+  agents = assignAgentNames(discovered, previousAgents).map((agent) => {
     const previous = previousAgents.find((item) => item.sessionId === agent.sessionId);
     if (agent.tokens) active.apply(agent.sessionId, agent.tokens, agent.reportedCostUsd, agent.model ?? previous?.model);
     const usage = active.session(agent.sessionId);
@@ -225,10 +247,13 @@ async function handleOpenCodeEvent(input: unknown) {
   else if (type.includes("tool.called")) registry.emitActivity({ harness: "opencode", sessionId, cwd: activityCwd, kind: "tool", ts: Date.now(), toolName: info.toolName });
   else if (type.includes("execution.succeeded") || type.includes("session.idle")) registry.emitActivity({ harness: "opencode", sessionId, cwd: activityCwd, kind: "complete", ts: Date.now() });
   const lookup = agents.find((agent) => agent.sessionId === sessionId);
-  const storedVillages = (await readStore()).villages;
+  const store = await readStore();
+  const storedVillages = store.villages;
   const eventDirectory = info.directory;
-  let village = storedVillages.find((item) => item.id === lookup?.villageId)
-    ?? storedVillages.find((item) => item.path === lookup?.location || item.path === eventDirectory);
+  const directoryMatch = matchVillageDirectory(eventDirectory ?? lookup?.location ?? "", villageDirectories);
+  let village = storedVillages.find((item) => item.id === directoryMatch?.villageId)
+    ?? (!eventDirectory ? storedVillages.find((item) => item.id === lookup?.villageId) : undefined)
+    ?? storedVillages.find((item) => item.path === (eventDirectory ?? lookup?.location));
   if (!village && eventDirectory) {
     for (const candidate of storedVillages) {
       const result = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: candidate.path, timeout: 3000 }).catch(() => ({ stdout: "" }));
@@ -239,20 +264,38 @@ async function handleOpenCodeEvent(input: unknown) {
       }
     }
   }
-  if (!village) return;
-  if (!lookup && !eventDirectory) return;
+  if (!village && !store.universalMode) return;
+  if (!lookup && !eventDirectory && !store.universalMode) return;
 
   const active = await tracker();
   // Usage events describe a single step, not running totals; refresh the authoritative totals soon.
   if (info.usage) scheduleUsageRefresh();
   const state = info.state;
   const nextOutcome = info.outcome ? { lastOutcome: info.outcome, lastOutcomeAt: Date.now() } : {};
+  if (info.outcome === "failure" && nextOutcome.lastOutcomeAt) {
+    const root = input && typeof input === "object" ? input as Record<string, unknown> : {};
+    const event = root.payload && typeof root.payload === "object" ? root.payload as Record<string, unknown> : root;
+    const data = (event.data ?? event.properties) as Record<string, unknown> | undefined;
+    const error = data?.error;
+    const at = nextOutcome.lastOutcomeAt;
+    const result = exportOpenCodeMessages(sessionId).then((messages) => extractFailureContext(messages, error, at))
+      .catch(() => extractFailureContext([], error, at));
+    for (const [key, entry] of failureContexts) if (at - entry.at > 24 * 60 * 60 * 1000) failureContexts.delete(key);
+    while (failureContexts.size >= 100) failureContexts.delete(failureContexts.keys().next().value!);
+    const key = failureKey(sessionId, at);
+    const entry = { at, result };
+    failureContexts.set(key, entry);
+    setTimeout(() => { if (failureContexts.get(key) === entry) failureContexts.delete(key); }, 24 * 60 * 60 * 1000).unref();
+  }
   const usage = active.session(sessionId);
   const revise = (agent: Agent): Agent => {
     const nextState = state ?? agent.state;
     const complete = nextState === "complete";
     return {
       ...agent,
+      villageId: village?.id,
+      location: eventDirectory ?? agent.location,
+      branch: directoryMatch?.branch ?? village?.branch,
       state: nextState,
       activity: complete ? "idle" : info.activity ?? agent.activity,
       toolName: complete ? undefined : info.activity !== undefined ? info.toolName : agent.toolName,
@@ -273,9 +316,9 @@ async function handleOpenCodeEvent(input: unknown) {
       state: state ?? "idle",
       kind: "agent",
       color: state === "attention" ? "#c97c5c" : "#8eaa77",
-      villageId: village.id,
+      villageId: village?.id,
       location: eventDirectory,
-      branch: village.branch,
+      branch: village?.branch,
     };
     agents = [...agents, revise(created)];
   } else {
@@ -294,7 +337,7 @@ async function handleOpenCodeEvent(input: unknown) {
     state,
     toolName: info.toolName,
     activity: info.activity,
-    villageId: village.id,
+    villageId: village?.id ?? "unknown",
     summary: safeEventSummary(type),
   };
   await addChronicle(entry);
@@ -302,9 +345,9 @@ async function handleOpenCodeEvent(input: unknown) {
   const stored = await readStore();
   if (state === "attention" && stored.notificationsEnabled && platform() === "darwin") {
     const escapeAppleScript = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const repoName = village.name.slice(0, 60);
+    const repoName = (village?.name ?? "Unknown realm").slice(0, 60);
     const agentName = entry.agentName.slice(0, 60);
-    const script = `display notification "Permission required" with title "Gitkeep · ${escapeAppleScript(repoName)}" subtitle "${escapeAppleScript(agentName)}"`;
+    const script = `display notification "${type.includes("form.created") ? "Question for you" : "Permission required"}" with title "Gitkeep · ${escapeAppleScript(repoName)}" subtitle "${escapeAppleScript(agentName)}"`;
     void execFileAsync("osascript", ["-e", script], { timeout: 5000 }).catch(() => undefined);
   }
   broadcast({ type: "entry", entry });
@@ -383,6 +426,14 @@ async function gitInfo(path: string): Promise<Omit<Village, "id" | "name">> {
 
 app.get("/api/snapshot", async (_req, res) => {
   res.json(await currentSnapshot());
+});
+
+app.post("/api/universal-mode", async (req, res) => {
+  if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled must be a boolean" });
+  await updateStore((store) => { store.universalMode = req.body.enabled; });
+  await updateAllVillages();
+  await pushSnapshot();
+  res.json({ enabled: req.body.enabled });
 });
 
 app.get("/api/events", (_req, res) => {
@@ -783,7 +834,6 @@ app.delete("/api/repositories/:id", async (req, res) => {
 
 app.post("/api/demo", async (_req, res) => {
   currentMode = "demo";
-  agents = [];
   await pushSnapshot();
   res.json({ mode: currentMode });
 });
@@ -805,23 +855,141 @@ app.post("/api/notifications", async (req, res) => {
 });
 
 app.use("/api/stats", (req, res, next) => (stats ? next() : res.status(503).json({ error: "Stats are loading" })));
+let prEnvironmentMappings: Record<string, Record<string, Partial<Record<DeploymentEnvironment, string>>>> = {};
+const defaultPrEnvironments = parseEnvironmentMappings(process.env.GITKEEP_PR_ENVIRONMENTS);
+const deploymentTracker = createDeploymentTracker({
+  environmentNames: defaultPrEnvironments,
+  environmentName: (repo, stage, viewer) => viewer ? prEnvironmentMappings[viewer]?.[repo.toLowerCase()]?.[stage] : undefined,
+  loadMilestones: async () => (await readStore()).prDeploymentMilestones,
+  saveMilestones: async (milestones) => { await updateStore((store) => { store.prDeploymentMilestones = milestones; }); },
+});
 const prPoller = new PrPoller({
-  deploymentTracker: createDeploymentTracker({
-    environmentNames: parseEnvironmentMappings(process.env.GITKEEP_PR_ENVIRONMENTS),
-    loadMilestones: async () => (await readStore()).prDeploymentMilestones,
-    saveMilestones: async (milestones) => { await updateStore((store) => { store.prDeploymentMilestones = milestones; }); },
-  }),
+  deploymentTracker,
   loadSeen: async () => (await readStore()).prSeen,
   saveSeen: async (keys: string[]) => { await updateStore((store) => { store.prSeen = keys; }); },
+  loadTracked: async (viewer, now) => trackedPrs((await readStore()).prActivity, viewer, now),
+  loadRepositoryFilter: async (viewer) => (await readStore()).prRepositoryFilters[viewer.toLowerCase()] ?? null,
+  trackActivity: async (dashboard) => {
+    if (!dashboard.viewer || dashboard.error) return [];
+    const scope = `gitkeep:pr-seen:github:${dashboard.viewer.login.toLowerCase()}`;
+    let updates: Announcement[] = [];
+    await updateStore((store) => {
+      const current = store.prUserSeen[scope] ??= {};
+      updates = observePrActivity(store.prActivity, current, dashboard);
+    });
+    return updates;
+  },
 });
-registerPrRoutes(app, prPoller);
-onPrEvents(prPoller, (type, payload) => broadcast({ type, payload }));
+registerPrRoutes(app, prPoller, {
+  read: async (scope) => ({ ...((await readStore()).prUserSeen[scope] ?? {}) }),
+  update: async (scope, changes, onlyMissing, expectedRevision) => {
+    await updateStore((store) => {
+      const marks = store.prUserSeen[scope] ??= {};
+      for (const [key, value] of Object.entries(changes)) {
+        if (onlyMissing && marks[key] && marks[key] !== "baseline") continue;
+        if (onlyMissing && scope.startsWith("gitkeep:pr-seen:github:")) {
+          const viewer = scope.slice("gitkeep:pr-seen:github:".length);
+          const record = store.prActivity.accounts[viewer]?.items[key];
+          if (record?.pending.length || record?.pendingTruncated) continue;
+        }
+        if (!onlyMissing && value !== null && scope.startsWith("gitkeep:pr-seen:github:")) {
+          const viewer = scope.slice("gitkeep:pr-seen:github:".length);
+          if (!acknowledgePrActivity(store.prActivity, viewer, key, expectedRevision)) throw new PrSeenConflict();
+        }
+        if (value === null) delete marks[key];
+        else marks[key] = value;
+      }
+      const keys = Object.keys(marks);
+      if (keys.length > 2000) keys.sort((a, b) => Date.parse(marks[a]) - Date.parse(marks[b])).slice(0, keys.length - 2000).forEach((key) => delete marks[key]);
+    });
+    return { ...((await readStore()).prUserSeen[scope] ?? {}) };
+  },
+}, (scope, marks) => broadcast({ type: "pr.seen", payload: { scope, marks } }));
+onPrEvents(prPoller, (type, payload) => {
+  broadcast({ type, payload });
+  if (type === "prs" && payload && typeof payload === "object" && "viewer" in payload) {
+    const viewer = (payload as { viewer?: { login?: string } | null }).viewer?.login?.toLowerCase();
+    if (viewer) {
+      const scope = `gitkeep:pr-seen:github:${viewer}`;
+      void readStore().then((store) => broadcast({ type: "pr.seen", payload: { scope, marks: { ...(store.prUserSeen[scope] ?? {}) } } })).catch(() => undefined);
+    }
+  }
+});
+
+app.get("/api/prs/environments", async (req, res) => {
+  const viewer = prPoller.latest?.viewer?.login.toLowerCase();
+  const repo = typeof req.query.repo === "string" ? req.query.repo.toLowerCase() : "";
+  if (!viewer) return res.status(503).json({ error: "Connect GitHub before choosing environments" });
+  if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo)) return res.status(400).json({ error: "Invalid repository" });
+  const token = await resolveToken();
+  if ("error" in token) return res.status(401).json({ error: "GitHub credentials are unavailable" });
+  try {
+    const found = await fetchEnvironmentNames(token.token, repo);
+    const saved = prEnvironmentMappings[viewer]?.[repo];
+    const current = Object.fromEntries((["dev", "qa", "prd"] as const).map((stage) => [stage, saved?.[stage] ?? defaultPrEnvironments[repo]?.[stage] ?? stage]));
+    res.json({ ...found, suggested: suggestEnvironments(found.names), current, confirmed: Boolean(saved) });
+  } catch { res.status(502).json({ error: "Could not read GitHub environments" }); }
+});
+app.post("/api/prs/environments", async (req, res) => {
+  const viewer = prPoller.latest?.viewer?.login.toLowerCase();
+  const repo = typeof req.body?.repo === "string" ? req.body.repo.toLowerCase() : "";
+  const mapping = req.body?.mapping;
+  if (!viewer) return res.status(503).json({ error: "Connect GitHub before choosing environments" });
+  if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || !mapping || typeof mapping !== "object" || Array.isArray(mapping)) return res.status(400).json({ error: "Invalid environment mapping" });
+  const stages = ["dev", "qa", "prd"] as const;
+  if (Object.keys(mapping).some((stage) => !stages.includes(stage as DeploymentEnvironment)) || stages.some((stage) => typeof mapping[stage] !== "string" || !mapping[stage].trim() || mapping[stage].length > 255 || /^job:/i.test(mapping[stage].trim()) || /[\u0000-\u001f]/.test(mapping[stage]))) return res.status(400).json({ error: "Choose an environment for each stage" });
+  const next = Object.fromEntries(stages.map((stage) => [stage, mapping[stage].trim()])) as Record<DeploymentEnvironment, string>;
+  if (new Set(Object.values(next).map((name) => name.toLowerCase())).size !== stages.length) return res.status(400).json({ error: "Choose a different environment for each stage" });
+  deploymentTracker.invalidate();
+  prPoller.invalidateScope();
+  try {
+    await updateStore((store) => {
+      const previous = store.prEnvironmentMappings[viewer]?.[repo];
+      const changed = stages.filter((stage) => (previous?.[stage] ?? defaultPrEnvironments[repo]?.[stage] ?? stage) !== next[stage]);
+      rebaselineDeploymentMapping(store.prActivity, viewer, repo, changed);
+      (store.prEnvironmentMappings[viewer] ??= {})[repo] = next;
+      prEnvironmentMappings = store.prEnvironmentMappings;
+    });
+    void prPoller.refreshScope().catch(() => undefined);
+    res.json({ current: next, confirmed: true });
+  } catch { void prPoller.refreshScope().catch(() => undefined); res.status(500).json({ error: "Could not save environment mapping" }); }
+});
+
+app.get("/api/prs/repositories", async (_req, res) => {
+  const viewer = prPoller.latest?.viewer?.login.toLowerCase();
+  if (!viewer) return res.status(503).json({ error: "Connect GitHub before choosing repositories" });
+  const selected = (await readStore()).prRepositoryFilters[viewer] ?? null;
+  const available = [...new Set([...prPoller.availableRepositories, ...(selected ?? [])])].sort((a, b) => a.localeCompare(b));
+  res.json({ selected, available });
+});
+app.post("/api/prs/repositories", async (req, res) => {
+  const viewer = prPoller.latest?.viewer?.login.toLowerCase();
+  if (!viewer) return res.status(503).json({ error: "Connect GitHub before choosing repositories" });
+  const repositories: unknown = req.body?.repositories;
+  if (repositories !== null && (!Array.isArray(repositories) || !repositories.length || repositories.length > 100 || repositories.some((repo) => typeof repo !== "string" || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo)))) return res.status(400).json({ error: "Choose valid repositories or all repositories" });
+  const next = repositories === null ? null : [...new Set((repositories as string[]).map((repo) => repo.toLowerCase()))];
+  prPoller.invalidateScope();
+  try {
+    await updateStore((store) => {
+      const previous = store.prRepositoryFilters[viewer] ?? null;
+      rebaselineRepositoryScope(store.prActivity, viewer, previous, next, new Date().toISOString());
+      if (next === null) delete store.prRepositoryFilters[viewer];
+      else store.prRepositoryFilters[viewer] = next;
+    });
+    void prPoller.refreshScope().catch(() => undefined);
+    res.json({ selected: next, available: [...new Set([...prPoller.availableRepositories, ...(next ?? [])])].sort((a, b) => a.localeCompare(b)) });
+  } catch { void prPoller.refreshScope().catch(() => undefined); res.status(500).json({ error: "Could not save repository scope" }); }
+});
 
 const connectors = new ConnectorManager({
   loadEnabled: async () => (await readStore()).connectors,
   saveEnabled: async (id, enabled) => { await updateStore((store) => { store.connectors[id] = enabled; }); },
+  loadProjectFilters: async () => (await readStore()).connectorProjects,
+  saveProjectFilters: async (filters) => { await updateStore((store) => { store.connectorProjects = filters; }); },
   loadDismissed: async () => (await readStore()).signalDismissed,
   saveDismissed: async (dismissed) => { await updateStore((store) => { store.signalDismissed = dismissed; }); },
+  loadSeen: async () => (await readStore()).signalSeen,
+  saveSeen: async (seen) => { await updateStore((store) => { store.signalSeen = seen; }); },
 });
 registerSignalRoutes(app, connectors);
 onSignalEvents(connectors, (type, payload) => broadcast({ type, payload }));
@@ -848,6 +1016,8 @@ registerBalladRoutes(app, {
   getRealmName: async (realmId) => (await readStore()).villages.find((item) => item.id === realmId)?.name,
 });
 
+registerSettingsRoutes(app);
+
 app.get("/api/ballad-settings", async (_req, res) => res.json({ model: (await readStore()).ballad.model ?? null }));
 app.post("/api/ballad-settings", async (req, res) => {
   const model = typeof req.body?.model === "string" && req.body.model.length < 200 ? req.body.model : undefined;
@@ -863,10 +1033,10 @@ async function start() {
   setup = await discoverOpenCode();
   setup = { ...setup, gh: await checkGh() };
   const store = await readStore();
+  prEnvironmentMappings = store.prEnvironmentMappings;
   setup = { ...setup, notificationsEnabled: store.notificationsEnabled };
   if (store.villages.length) currentMode = "live";
   registry.on("change", () => {
-    if (currentMode !== "live") return;
     void updateExternalAgents().then(pushSnapshot).catch(() => undefined);
   });
   registry.start(async () => (await readStore()).harnesses);
@@ -876,7 +1046,27 @@ async function start() {
   registerStatsRoutes(app, stats);
   registerPomodoroRoutes(app, await createPomodoroStore(), () => stats);
   onStatsEvents(stats, broadcast);
-  registry.on("activity", (record) => stats?.record({ type: "activity", ...record }));
+  registry.on("activity", (record) => {
+    stats?.record({ type: "activity", ...record });
+    if (record.harness === "opencode") return;
+    void (async () => {
+      const current = await readStore();
+      if (!current.universalMode) return;
+      if (record.kind === "spawn" && current.chronicle.some((entry) => entry.sessionId === record.sessionId)) return;
+      const match = matchVillageDirectory(record.cwd, villageDirectories);
+      const agent = externalAgents.find((item) => item.harness === record.harness && item.sessionId === record.sessionId);
+      const entry: ChronicleEntry = {
+        id: randomUUID(), at: new Date(record.ts).toISOString(), sessionId: record.sessionId,
+        agentName: agent?.name ?? pickAgentName(record.sessionId, new Set()),
+        state: record.kind === "complete" ? "complete" : "working",
+        toolName: safeToolName(record.toolName),
+        villageId: match?.villageId ?? "unknown",
+        summary: record.kind === "spawn" ? "session started" : record.kind === "complete" ? "session completed" : "tool called",
+      };
+      await addChronicle(entry);
+      broadcast({ type: "entry", entry });
+    })().catch(() => undefined);
+  });
   prPoller.on("dashboard", (dashboard) => {
     dashboard.merged.forEach((pr) => stats?.record({ type: "pr", kind: "merged", id: pr.id }));
     dashboard.reviewed.forEach((pr) => stats?.record({ type: "pr", kind: "reviewed", id: pr.id }));
@@ -884,7 +1074,7 @@ async function start() {
   if (setup.opencode === "connected") {
     await updateAllVillages();
     await connectStream();
-  } else if (store.villages.length) {
+  } else if (store.villages.length || store.universalMode) {
     await updateAllVillages();
   }
   const webRoot = process.env.GITKEEP_WEB_ROOT ? resolve(process.env.GITKEEP_WEB_ROOT) : join(__dirname, "../dist");

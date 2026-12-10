@@ -12,6 +12,8 @@ function fixture() {
   const clock = { now: 10 };
   const actors = new Map<string, Actor>();
   const routes: string[] = [];
+  const spoken: Array<{ actor: Actor; text: string }> = [];
+  let onClick: ((click: { actor: Actor | null; ground: null; entityId: string | null }) => boolean) | undefined;
   const spawn = (agent: Agent) => {
     const actor = {
       id: agent.id, mode: "roaming", disposed: false, moving: false, soldier: true, nextDecisionAt: 0,
@@ -26,7 +28,13 @@ function fixture() {
     center: { x: 0, z: 0 },
     landmark: () => ({ x: 0, z: 0 }),
     sound: () => undefined,
-    onClick: () => undefined,
+    onClick: (handler: typeof onClick) => { onClick = handler; },
+    say: (actor: Actor, text: string) => { spoken.push({ actor, text }); },
+    cameraPosition: { x: 5, z: 5 },
+    raining: false,
+    sleepingResidents: [] as string[],
+    wetness: 0,
+    underAttack: false,
     sparks: { burst: () => undefined },
     flames: { emit: () => undefined },
     nav: { bestCellNear: () => ({ x: 1, z: 1 }) },
@@ -47,10 +55,34 @@ function fixture() {
     id: `${wildlife}-1`, wildlife, disposed: false, airborne: false, mode: "incursion", species: { radius: 0.4 },
     object: new THREE.Group(),
   }) as unknown as Actor;
-  return { clock, actors, routes, watch, combat, enemy };
+  const click = (actor: Actor) => onClick?.({ actor, ground: null, entityId: actor.id }) ?? false;
+  return { clock, actors, routes, watch, combat, enemy, spoken, click, ctx };
 }
 
 const patrol = (actors: Map<string, Actor>) => [...actors.values()].filter((actor) => actor.id.startsWith("night-guard"));
+
+test("clicking a patrolling guard pauses them and produces a weather report", () => {
+  const { actors, watch, spoken, click, ctx } = fixture();
+  watch.begin();
+  const guard = patrol(actors)[0];
+  guard.moving = true;
+  Object.assign(ctx, { random: () => 0.3, raining: true });
+  assert.equal(click(guard), true);
+  assert.equal(guard.moving, false);
+  assert.equal(guard.faceTarget, ctx.cameraPosition);
+  assert.equal(spoken[0]?.actor, guard);
+  assert.match(spoken[0]?.text ?? "", /rain.*puddles/i);
+});
+
+test("a guard counts sleeping residents without counting someone walking home twice", () => {
+  const { actors, watch, spoken, click, ctx } = fixture();
+  watch.begin();
+  const resident = { id: "baker", kind: "villager", mode: "leaving", disposed: false } as unknown as Actor;
+  actors.set(resident.id, resident);
+  Object.assign(ctx, { sleepingResidents: ["baker", "scribe"], random: () => 0.5 });
+  assert.equal(click(patrol(actors)[0]), true);
+  assert.match(spoken[0]?.text ?? "", /2 residents/);
+});
 
 test("night guards join the fight against wolves instead of patrolling on", () => {
   const { actors, watch, combat, enemy } = fixture();

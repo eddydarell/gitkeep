@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseEnvironmentMappings } from "../server/github/pr/deployment-config.js";
+import { parseEnvironmentMappings, suggestEnvironments } from "../server/github/pr/deployment-config.js";
+
+test("deployment name suggestions do not guess when more than one environment matches", () => {
+  assert.deepEqual(suggestEnvironments(["development", "staging", "production"]), { dev: "development", qa: "staging", prd: "production" });
+  assert.deepEqual(suggestEnvironments(["dev-eu", "dev-us", "production"]), { prd: "production" });
+  assert.deepEqual(suggestEnvironments(["preview", "qa-test"]), { qa: "qa-test" });
+});
 
 test("deployment environment mapping defaults and repository overrides", () => {
   assert.deepEqual(parseEnvironmentMappings(), {});

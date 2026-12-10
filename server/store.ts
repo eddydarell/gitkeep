@@ -5,27 +5,41 @@ import { join } from "node:path";
 import type { Agent, ChronicleEntry, HarnessId, HarnessInfo, SetupStatus, Snapshot, UsageSummary, Village } from "../src/types.js";
 import type { UsageStoreData } from "./usage.js";
 import type { DeploymentMilestone } from "./github/pr/deployments.js";
+import type { DeploymentEnvironment } from "./github/pr/model.js";
+import type { PrActivityData } from "./github/pr/activity.js";
+import type { SignalSeenData } from "../src/signalTypes.js";
+import { pickSyncedSettings } from "../src/syncedSettings.js";
 
 interface StoreData {
   villages: Village[];
   chronicle: ChronicleEntry[];
   queuedAnimations: Array<{ id: string; villageId: string; sessionId?: string; state: string; at: string }>;
   notificationsEnabled: boolean;
+  universalMode: boolean;
   /** Explicit per-harness switches; a harness without an entry is on when detected. */
   harnesses: Partial<Record<HarnessId, boolean>>;
   usage: UsageStoreData;
   prSeen: string[];
+  /** User-marked PRs, separate from announcement deduplication and scoped by account. */
+  prUserSeen: Record<string, Record<string, string>>;
+  prActivity: PrActivityData;
+  prRepositoryFilters: Record<string, string[]>;
+  prEnvironmentMappings: Record<string, Record<string, Partial<Record<DeploymentEnvironment, string>>>>;
   prDeploymentMilestones: DeploymentMilestone[];
   /** Connector on/off choices made in the interface, by connector id. */
   connectors: Record<string, boolean>;
+  connectorProjects: Record<string, string[]>;
   /** Dismissed signal keys and the revision that was dismissed. No titles or bodies. */
   signalDismissed: Record<string, string>;
+  signalSeen: SignalSeenData;
   ballad: { model?: string; lastPerformance: Record<string, number> };
+  /** Interface preferences synced from the browser (see src/syncedSettings.ts). */
+  settings: Record<string, string>;
 }
 
 const directory = join(homedir(), ".gitkeep");
 const storePath = join(directory, "gitkeep.json");
-const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prDeploymentMilestones: [], connectors: {}, signalDismissed: {}, ballad: { lastPerformance: {} } };
+const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, universalMode: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prUserSeen: {}, prActivity: { accounts: {} }, prRepositoryFilters: {}, prEnvironmentMappings: {}, prDeploymentMilestones: [], connectors: {}, connectorProjects: {}, signalDismissed: {}, signalSeen: { initialized: {}, records: {} }, ballad: { lastPerformance: {} }, settings: {} };
 let data: StoreData | null = null;
 let writeQueue = Promise.resolve();
 
@@ -49,11 +63,22 @@ export async function readStore(): Promise<StoreData> {
   try {
     data = JSON.parse(await readFile(storePath, "utf8")) as StoreData;
     data.notificationsEnabled ??= false;
+    data.universalMode ??= false;
     data.harnesses ??= {};
     data.prSeen ??= [];
+    data.prUserSeen ??= {};
+    data.prActivity ??= { accounts: {} };
+    data.prActivity.accounts ??= {};
+    data.prRepositoryFilters ??= {};
+    data.prEnvironmentMappings ??= {};
     if (!Array.isArray(data.prDeploymentMilestones)) data.prDeploymentMilestones = [];
     data.connectors ??= {};
+    data.connectorProjects ??= {};
     data.signalDismissed ??= {};
+    data.signalSeen ??= { initialized: {}, records: {} };
+    data.signalSeen.initialized ??= {};
+    data.signalSeen.records ??= {};
+    data.settings = pickSyncedSettings(data.settings);
     data.ballad ??= { lastPerformance: {} };
     data.ballad.lastPerformance ??= {};
     data.usage ??= { sessions: {}, daily: {} };
@@ -121,6 +146,7 @@ export async function snapshot(
   const current = await readStore();
   return {
     mode,
+    universalMode: current.universalMode,
     setup,
     villages: current.villages,
     agents,

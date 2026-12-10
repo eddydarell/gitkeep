@@ -21,7 +21,7 @@ interface TimerTabProps {
   onAbandon: () => void;
 }
 
-const FIELDS: Array<{ key: keyof PomodoroConfig; label: string; min: number; max: number; unit?: string }> = [
+export const FIELDS: Array<{ key: keyof PomodoroConfig; label: string; min: number; max: number; unit?: string }> = [
   { key: "focusMin", label: "Focus", min: 1, max: 180, unit: "min" },
   { key: "shortBreakMin", label: "Short break", min: 1, max: 60, unit: "min" },
   { key: "longBreakMin", label: "Long break", min: 1, max: 120, unit: "min" },

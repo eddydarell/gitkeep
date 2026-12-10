@@ -10,6 +10,7 @@ const models = {
   bard: "/models/bard.glb",
   starGirl: "/models/choral-star-girl-base.glb",
   priestess: "/models/oracle-priestess-base.glb",
+  prince: "/models/apollo-base.glb",
   blacksmith: "/models/black-smith-base.glb",
   knight: "/models/broad-knight-base.glb",
   scribe: "/models/hooded-staff-acolyte-base.glb",
@@ -75,7 +76,19 @@ export const CHRISTMAS_MODELS = {
   cutTree: "/models/a-frame-cut-tree-7bb743.glb",
 } as const;
 
-export function assetForAgent(agent: Agent): string {
+export const FOREIGN_AGENT_MODELS = ["timeTraveler", "tourist", "jogger", "teenager"] as const;
+const foreignAssigned = new WeakMap<Agent, string>();
+
+export function assetForAgent(agent: Agent, random: () => number = Math.random): string {
+  if (agent.kind === "agent" && agent.foreign) {
+    let file = foreignAssigned.get(agent);
+    if (!file) {
+      const model = FOREIGN_AGENT_MODELS[Math.floor(random() * FOREIGN_AGENT_MODELS.length)];
+      file = catalogEntry(model)!.file;
+      foreignAssigned.set(agent, file);
+    }
+    return file;
+  }
   if (agent.kind === "pet") {
     const creature = `${agent.role} ${agent.name}`.toLowerCase();
     if (creature.includes("colossus")) return models.colossus;
@@ -105,6 +118,7 @@ export function assetForAgent(agent: Agent): string {
   }
   if (agent.kind === "villager" && agent.role === "Choral star girl") return models.starGirl;
   if (agent.kind === "villager" && agent.role === "Oracle priestess") return models.priestess;
+  if (agent.kind === "villager" && agent.role === "Frog prince") return models.prince;
   if (agent.kind === "villager") return resolveModel(villagerSlot(agent));
   const slot = agentSlot(agent);
   if (slot === "agent.other" && !getOverrides()[slot]) return catalogEntry(otherAgentModel(agent.role))!.file;

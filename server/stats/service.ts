@@ -200,16 +200,18 @@ export class StatsService extends EventEmitter {
         });
         return;
       case "scene": {
-        const map: Record<SceneEventKind, [keyof GlobalStats, "raidsRepelled" | "dragonsSlain" | "santaCaught" | "graves"]> = {
+        const map: Record<SceneEventKind, [keyof GlobalStats, "raidsRepelled" | "dragonsSlain" | "santaCaught" | "graves" | "princesFound"]> = {
           "raid-repelled": ["raidsRepelled", "raidsRepelled"],
           "dragon-slain": ["dragonsSlain", "dragonsSlain"],
           santa: ["santaCaught", "santaCaught"],
           grave: ["graves", "graves"],
+          "frog-prince": ["princesFound", "princesFound"],
         };
         const entry = map[event.kind];
         if (!entry) return;
         this.apply(event.realmId, () => {
           (global[entry[0]] as number) += 1;
+          if (event.kind === "frog-prince") this.addDay(global.princeDays, StatsService.day(new Date(now)));
           if (event.realmId) this.ensureRealm(event.realmId).counters[entry[1]] += 1;
         });
         return;

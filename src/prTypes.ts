@@ -30,6 +30,8 @@ export interface PrDeployment {
   updatedAt: string | null;
   version?: string | null;
   source?: string;
+  /** Inferred from the latest successful deployment record, not a runtime health check. */
+  reportedLive?: { status: "included" | "not-included" | "unknown" | "not-applicable"; url: string | null; updatedAt: string | null; version: string | null };
 }
 
 export interface PrItem {
@@ -65,6 +67,12 @@ export interface PrItem {
   involvement?: ("author" | "reviewer" | "assignee" | "participant")[];
   deployments?: PrDeployment[];
   flags: PrFlags;
+  /** Recent comment identities, with mention detection performed in memory. */
+  activityEvents?: { id: string; updatedAt: string; author: string | null; mentionsViewer: boolean; kind?: "comment" | "change"; label?: string }[];
+  activityIncomplete?: boolean;
+  activityRevision?: number;
+  activitySummary?: string[];
+  activitySummaryTruncated?: boolean;
 }
 
 export interface PrViewer {
@@ -86,11 +94,15 @@ export interface PrDashboard {
   conflicts: PrItem[];
   withComments: PrItem[];
   reviewRequests: PrItem[];
+  mentioned?: PrItem[];
+  mentionsTruncated?: boolean;
+  resultsTruncated?: boolean;
   reviewed: PrItem[];
   merged: PrItem[];
   closed: PrItem[];
   closedWindowDays?: number;
   closedTruncated?: boolean;
+  trackingIncomplete?: boolean;
   error?: PrDashboardError;
 }
 
@@ -101,7 +113,10 @@ export type AnnouncementKind =
   | "changes-requested"
   | "approved"
   | "ci-failed"
-  | "new-pr-merged";
+  | "new-pr-merged"
+  | "deployment-failed"
+  | "deployment-reached"
+  | "deployment-rollback";
 
 export interface Announcement {
   id: string;

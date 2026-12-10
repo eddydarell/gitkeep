@@ -1,0 +1,37 @@
+.settings-window { width: min(840px, 100%); max-height: min(780px, 94vh); display: flex; flex-direction: column; overflow: hidden; color: var(--fg); background: var(--glass-solid); border: 1px solid var(--border-strong); border-radius: 18px; box-shadow: 0 30px 110px rgba(0,0,0,.55); }
+.settings-header { display: flex; align-items: flex-start; gap: 14px; padding: 23px 26px 20px; border-bottom: 1px solid var(--border); background: linear-gradient(110deg, var(--accent-soft), transparent 55%); }
+.settings-header > div:nth-child(2) { flex: 1; }
+.settings-header h2 { font: 400 28px var(--font-display); margin: 4px 0; }
+.settings-header p { color: var(--muted); font-size: 12px; margin: 0; }
+.settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 0; flex: 1; }
+.settings-tabs { padding: 16px 10px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.settings-tabs button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid transparent; border-radius: 9px; text-align: left; color: var(--muted); background: transparent; }
+.settings-tabs button:hover, .settings-tabs button.on { color: var(--fg); background: var(--accent-soft); }
+.settings-tabs button.on { border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.settings-tabs button.on > svg { color: var(--accent); }
+.settings-tabs button span { display: grid; gap: 3px; }
+.settings-tabs strong { font-size: 12px; }
+.settings-tabs small { font-size: 10px; color: var(--dim); }
+.settings-content { padding: 24px 28px 30px; overflow-y: auto; min-width: 0; }
+.settings-content h3 { margin: 0 0 6px; font: 400 23px var(--font-display); }
+.settings-content .settings-intro { margin: 0 0 22px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.settings-section { margin: 22px 0 0; }
+.settings-section > h4 { margin: 0 0 9px; color: var(--accent); font: 500 10px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card-2); margin-top: 8px; }
+.settings-row > span { display: grid; gap: 4px; }
+.settings-row strong { font-size: 12px; }
+.settings-row small, .settings-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.settings-row input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
+.settings-row select { max-width: 48%; padding: 7px; color: var(--fg); background: var(--card); border: 1px solid var(--border-strong); border-radius: 7px; }
+.settings-content .repo-form { margin-top: 12px; }
+.settings-content .unit-settings { margin-top: 8px; }
+.settings-content .pom-audio { gap: 12px; }
+.settings-content .pom-grid { margin-top: 12px; }
+.settings-content .pom-number input { color: var(--fg); }
+.settings-content .diagnostic-list + .diagnostic-list { margin-top: 10px; }
+.settings-guide { margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 12px; }
+.settings-guide summary { cursor: pointer; color: var(--fg); font-weight: 600; }
+.settings-guide p { color: var(--muted); line-height: 1.5; }
+.settings-guide pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: var(--card); color: var(--muted); font: 11px/1.5 var(--font-mono); }
+.settings-footer { display: flex; align-items: center; justify-content: space-between; padding: 12px 26px; border-top: 1px solid var(--border); color: var(--dim); font: 10px var(--font-mono); letter-spacing: .04em; }
+@media (max-width: 620px) { .settings-backdrop { padding: 10px; } .settings-window { max-height: 95vh; } .settings-header { padding: 18px; } .settings-layout { display: flex; flex-direction: column; } .settings-tabs { flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--border); } .settings-tabs button { width: auto; flex: 0 0 auto; padding: 9px; } .settings-tabs small { display: none; } .settings-content { padding: 20px 18px; } }

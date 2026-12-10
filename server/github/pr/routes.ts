@@ -10,10 +10,48 @@ export interface PrRefreshable {
   refresh(): Promise<PrDashboard>;
 }
 
-export function registerPrRoutes(app: Express, poller: PrRefreshable): void {
+export interface PrSeenStore {
+  read(scope: string): Promise<Record<string, string>>;
+  update(scope: string, changes: Record<string, string | null>, onlyMissing?: boolean, expectedRevision?: number): Promise<Record<string, string>>;
+}
+
+export class PrSeenConflict extends Error {}
+
+const validSeenScope = (value: unknown): value is string => typeof value === "string" && /^gitkeep:pr-seen:(demo|github:[a-z0-9._\[\]-]{1,100})$/.test(value);
+const validSeenKey = (value: string) => /^[\w.-]{1,100}\/[\w.-]{1,100}#[1-9]\d{0,14}$/.test(value);
+
+export function registerPrRoutes(app: Express, poller: PrRefreshable, seen?: PrSeenStore, onSeen?: (scope: string, marks: Record<string, string>) => void): void {
   app.get("/api/prs", (_req, res) => {
     res.json(poller.latest ?? null);
   });
+  if (seen) {
+    app.get("/api/prs/seen", async (req, res) => {
+      const scope = req.query.scope;
+      if (!validSeenScope(scope)) return res.status(400).json({ error: "Invalid account" });
+      res.json(await seen.read(scope));
+    });
+    app.post("/api/prs/seen", async (req, res) => {
+      const { scope, key, marked, revision } = req.body ?? {};
+      if (!validSeenScope(scope) || typeof key !== "string" || !validSeenKey(key) || typeof marked !== "boolean" || (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0))) return res.status(400).json({ error: "Invalid seen mark" });
+      try {
+        const marks = await seen.update(scope, { [key]: marked ? new Date().toISOString() : null }, false, revision);
+        onSeen?.(scope, marks);
+        res.json(marks);
+      } catch (error) {
+        if (error instanceof PrSeenConflict) return res.status(409).json({ error: "New updates arrived; refresh before marking seen" });
+        return res.status(500).json({ error: "Could not save seen status" });
+      }
+    });
+    app.post("/api/prs/seen/import", async (req, res) => {
+      const { scope, marks } = req.body ?? {};
+      if (!validSeenScope(scope) || !marks || typeof marks !== "object" || Array.isArray(marks)) return res.status(400).json({ error: "Invalid seen marks" });
+      const entries = Object.entries(marks);
+      if (entries.length > 2000 || entries.some(([key, value]) => !validSeenKey(key) || typeof value !== "string" || !Number.isFinite(Date.parse(value)))) return res.status(400).json({ error: "Invalid seen marks" });
+      const result = await seen.update(scope, Object.fromEntries(entries) as Record<string, string>, true);
+      onSeen?.(scope, result);
+      res.json(result);
+    });
+  }
   app.get("/api/prs/detail", async (req, res) => {
     const repo = String(req.query.repo ?? "");
     const number = Number(req.query.number);

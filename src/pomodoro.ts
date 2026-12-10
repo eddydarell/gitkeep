@@ -72,6 +72,8 @@ export interface AgentSnapshot {
   harness?: string;
   model?: string;
   parentSessionId?: string;
+  /** The session's title when it was last seen. */
+  sessionTitle?: string;
   /** Epoch ms at which the agent was first seen during the session. */
   seenAt: number;
 }
@@ -255,14 +257,14 @@ export function finishRun(run: PomodoroRun, now: number): SessionRecord {
 
 /** Agents that are present now, minus anything private. Only real coding agents are recorded, not villagers or pets. */
 export function snapshotAgents(
-  agents: ReadonlyArray<{ kind: string; state: string; sessionId: string; name: string; role: string; harness?: string; model?: { providerID: string; id: string }; parentSessionId?: string }>,
+  agents: ReadonlyArray<{ kind: string; state: string; sessionId: string; name: string; role: string; harness?: string; model?: { providerID: string; id: string }; parentSessionId?: string; sessionTitle?: string }>,
   now: number,
 ): AgentSnapshot[] {
   return agents
     .filter((agent) => agent.kind === "agent" && agent.state !== "complete")
     .map((agent) => ({
       sessionId: agent.sessionId, name: agent.name, role: agent.role, harness: agent.harness ?? "opencode",
-      model: agent.model ? `${agent.model.providerID}/${agent.model.id}` : undefined, parentSessionId: agent.parentSessionId, seenAt: now,
+      model: agent.model ? `${agent.model.providerID}/${agent.model.id}` : undefined, parentSessionId: agent.parentSessionId, sessionTitle: agent.sessionTitle, seenAt: now,
     }));
 }
 
@@ -270,7 +272,11 @@ export function snapshotAgents(
 export function mergeAgents(existing: readonly AgentSnapshot[], seen: readonly AgentSnapshot[]): AgentSnapshot[] {
   const known = new Set(existing.map((agent) => agent.sessionId));
   const fresh = seen.filter((agent) => !known.has(agent.sessionId));
-  return fresh.length ? [...existing, ...fresh].slice(0, 50) : (existing as AgentSnapshot[]);
+  const titles = new Map(seen.filter((agent) => agent.sessionTitle).map((agent) => [agent.sessionId, agent.sessionTitle]));
+  const retitled = existing.some((agent) => titles.has(agent.sessionId) && titles.get(agent.sessionId) !== agent.sessionTitle);
+  if (!fresh.length && !retitled) return existing as AgentSnapshot[];
+  const updated = existing.map((agent) => (titles.has(agent.sessionId) ? { ...agent, sessionTitle: titles.get(agent.sessionId) } : agent));
+  return [...updated, ...fresh].slice(0, 50);
 }
 
 const text = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
@@ -305,7 +311,7 @@ export function sanitizeSession(input: unknown): SessionRecord | null {
     if (!sessionId) return [];
     return [{
       sessionId, name: text(item.name, 60) || "Agent", role: text(item.role, 60), harness: text(item.harness, 30) || undefined,
-      model: text(item.model, 100) || undefined, parentSessionId: text(item.parentSessionId, 80) || undefined, seenAt: finite(item.seenAt, 0, 4e12) ?? startedAt,
+      model: text(item.model, 100) || undefined, parentSessionId: text(item.parentSessionId, 80) || undefined, sessionTitle: text(item.sessionTitle, 120) || undefined, seenAt: finite(item.seenAt, 0, 4e12) ?? startedAt,
     }];
   });
   const focus = phases.filter((entry) => entry.phase === "focus");
@@ -410,7 +416,7 @@ export interface Report {
   withAgents: number;
   byKind: Array<{ kind: SessionKind; sessions: number; focusMs: number }>;
   byDay: DayTotals[];
-  byAgent: Array<{ name: string; model?: string; harness?: string; sessions: number; focusMs: number }>;
+  byAgent: Array<{ name: string; model?: string; harness?: string; sessionTitle?: string; sessions: number; focusMs: number }>;
   streak: number;
 }
 
@@ -434,7 +440,7 @@ export function buildReport(all: readonly SessionRecord[], range: ReportRange, a
   const focusMs = sessions.reduce((sum, session) => sum + session.focusMs, 0);
   const completed = sessions.filter((session) => session.status === "completed").length;
   const kinds = new Map<SessionKind, { kind: SessionKind; sessions: number; focusMs: number }>();
-  const agents = new Map<string, { name: string; model?: string; harness?: string; sessions: number; focusMs: number }>();
+  const agents = new Map<string, { name: string; model?: string; harness?: string; sessionTitle?: string; sessions: number; focusMs: number }>();
   for (const session of sessions) {
     const kind = kinds.get(session.kind) ?? { kind: session.kind, sessions: 0, focusMs: 0 };
     kind.sessions += 1;
@@ -445,6 +451,7 @@ export function buildReport(all: readonly SessionRecord[], range: ReportRange, a
       const entry = agents.get(key) ?? { name: agent.name, model: agent.model, harness: agent.harness, sessions: 0, focusMs: 0 };
       entry.sessions += 1;
       entry.focusMs += session.focusMs;
+      if (agent.sessionTitle) entry.sessionTitle = agent.sessionTitle;
       agents.set(key, entry);
     }
   }
@@ -472,7 +479,7 @@ export function csvCell(value: string | number | undefined): string {
   return /[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
 }
 
-export const CSV_HEADER = ["id", "name", "type", "goal", "status", "started", "ended", "focus_minutes", "interrupted_focus_minutes", "break_minutes", "paused_minutes", "rounds_completed", "rounds_planned", "realm", "agents", "notes"];
+export const CSV_HEADER = ["id", "name", "type", "goal", "status", "started", "ended", "focus_minutes", "interrupted_focus_minutes", "break_minutes", "paused_minutes", "rounds_completed", "rounds_planned", "realm", "agents", "agent_session_ids", "notes"];
 
 export function toCsv(sessions: readonly SessionRecord[]): string {
   const minutes = (ms: number) => (ms / 60_000).toFixed(1);
@@ -481,7 +488,8 @@ export function toCsv(sessions: readonly SessionRecord[]): string {
     new Date(session.startedAt).toISOString(), new Date(session.endedAt).toISOString(),
     minutes(session.focusMs), minutes(session.interruptedFocusMs), minutes(session.breakMs), minutes(session.pausedMs),
     session.roundsCompleted, session.roundsPlanned, session.realmName,
-    session.agents.map((agent) => `${agent.name}${agent.model ? ` (${agent.model})` : ""}`).join("; "), session.notes,
+    session.agents.map((agent) => `${agent.name}${agent.sessionTitle ? ` "${agent.sessionTitle}"` : ""}${agent.model ? ` (${agent.model})` : ""}`).join("; "),
+    session.agents.map((agent) => agent.sessionId).join("; "), session.notes,
   ].map((cell) => csvCell(cell as string | number | undefined)).join(","));
   return [CSV_HEADER.join(","), ...rows].join("\n");
 }

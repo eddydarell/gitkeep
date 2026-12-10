@@ -1,0 +1,3 @@
+id,name,type,goal,status,started,ended,focus_minutes,interrupted_focus_minutes,break_minutes,paused_minutes,rounds_completed,rounds_planned,realm,agents,notes
+pom-mx5yvier-n21ezc,Test,work,,interrupted,2026-12-02T10:12:15.219Z,2026-12-02T10:15:24.131Z,0.0,3.1,0.0,0.0,0,4,gitkeep,,
+pom-mx5zesh2-9is6hl,Work session,work,,completed,2026-12-02T10:27:14.726Z,2026-12-02T12:27:32.458Z,100.0,0.0,15.0,5.3,4,4,gitkeep,Mirren (github-copilot/claude-sonnet-5.5); Elowen (github-copilot/claude-sonnet-5.5),

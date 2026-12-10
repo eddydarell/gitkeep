@@ -35,6 +35,8 @@ export interface WorldContext {
   loco: Locomotion;
   scene: THREE.Scene;
   actors: Map<string, Actor>;
+  /** Villagers who have gone indoors; their actor may still be walking home. */
+  readonly sleepingResidents: readonly string[];
   sparks: Particles;
   flames: Particles;
   smoke: Particles;
@@ -70,6 +72,8 @@ export interface WorldContext {
   /** Where the rain has pooled; empty when it is dry. */
   readonly puddles: ReadonlyArray<Puddle>;
   readonly raining: boolean;
+  /** Whether the village is in its snowy Christmas season. */
+  readonly snowy: boolean;
   /** 0 to 1: how wet the ground still is (puddles linger after the rain). */
   readonly wetness: number;
   readonly phase: "day" | "night";

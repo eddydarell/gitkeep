@@ -213,13 +213,12 @@ export class Tailer {
       const lastWrite = state.mtimeMs;
       if (now - lastWrite > this.recentMs) continue;
       const { acc } = state;
-      if (!acc.cwd) continue;
       const current = sessionState(acc, lastWrite, now);
       const running = current === "working";
       result.push({
         harness: this.options.harness,
         sessionId: acc.sessionId,
-        cwd: acc.cwd,
+        cwd: acc.cwd ?? "",
         title: acc.title,
         model: acc.model,
         tokens: acc.tokens.input || acc.tokens.output || acc.tokens.cacheRead || acc.tokens.cacheWrite ? { ...acc.tokens } : undefined,

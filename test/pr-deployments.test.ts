@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDeploymentTracker, type DeploymentMilestone } from "../server/github/pr/deployments.js";
+import { createDeploymentTracker, DeploymentMappingChanged, type DeploymentMilestone } from "../server/github/pr/deployments.js";
 import { GithubError, type Transport } from "../server/github/pr/client.js";
 import { emptyDashboard, type PrItem } from "../server/github/pr/model.js";
 
@@ -64,10 +64,27 @@ test("inactive needs historical success; rollbacks preserve observed arrivals", 
   const first = await t.enrich("t", dashboard());
   assert.deepEqual(statuses(first), [["deployed", "pending", "unknown"]]);
   assert.equal(first.closed[0].deployments![0].url, "https://example.test/SUCCESS");
+  assert.equal(first.closed[0].deployments![0].reportedLive?.status, "not-included");
   response = repo(connection([deployment("new", "SUCCESS")]));
   const second = await t.enrich("t", dashboard());
   assert.equal(second.closed[0].deployments![0].status, "deployed");
   assert.match(second.closed[0].deployments![0].description, /not necessarily.*current/);
+  assert.equal(second.closed[0].deployments![0].reportedLive?.status, "not-included");
+});
+
+test("reported live uses the latest successful record, not a newer failed attempt", async () => {
+  const t = createDeploymentTracker({ transport: transport({ "Owner/Repo": repo(connection([deployment("new", "FAILURE"), deployment("merge", "SUCCESS")])) }) });
+  const stage = (await t.enrich("t", dashboard())).closed[0].deployments![0];
+  assert.equal(stage.reportedLive?.status, "included");
+  assert.equal(stage.reportedLive?.version, "merge");
+});
+
+test("reported live distinguishes missing latest data from truncated older history", async () => {
+  const t = createDeploymentTracker({ transport: transport({ "Owner/Repo": repo(connection([deployment("merge", "SUCCESS")], true), connection([deployment("other", "SUCCESS")]), connection([deployment("merge", "SUCCESS")])) }, [{ path: ["r0", "e2"], message: "error" }]), compare: async () => { throw new Error("offline"); } });
+  const stages = (await t.enrich("t", dashboard())).closed[0].deployments!;
+  assert.equal(stages[0].reportedLive?.status, "included", "older history does not obscure the latest success");
+  assert.equal(stages[1].reportedLive?.status, "unknown", "failed ancestry lookup is unknown");
+  assert.equal(stages[2].reportedLive?.status, "unknown", "partial current data is unknown");
 });
 
 test("missing SHA, closed without merge, absent deployments, truncated history and comparison errors are unknown", async () => {
@@ -118,6 +135,45 @@ test("repository TTL and account/token isolation, plus lowercase mapping", async
   await t.enrich("b", dashboard());
   await t.enrich("b", dashboard([pr()], "bob"));
   assert.equal(fetches, 4);
+});
+
+test("changing a confirmed environment mapping invalidates cached evidence", async () => {
+  let environment = "dev";
+  const requests: string[] = [];
+  const tracker = createDeploymentTracker({
+    environmentName: (_repo, stage, viewer) => { assert.equal(viewer, "alice"); return stage === "dev" ? environment : undefined; },
+    transport: async (...args) => { requests.push(String(args[2].e0_0)); return transport({ "Owner/Repo": repo(connection([deployment("merge", "SUCCESS")])) })(...args); },
+  });
+  await tracker.enrich("t", dashboard());
+  environment = "development";
+  tracker.invalidate();
+  await tracker.enrich("t", dashboard());
+  assert.deepEqual(requests, ["dev", "development"]);
+});
+
+test("mapping changes discard in-flight evidence rather than labeling it as the new environment", async () => {
+  let environment = "old";
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const requested: string[] = [];
+  const tracker = createDeploymentTracker({
+    environmentName: (_repo, stage) => stage === "dev" ? environment : undefined,
+    transport: async (...args) => {
+      requested.push(String(args[2].e0_0));
+      if (requested.length === 1) { started(); await blocked; }
+      return transport({ "Owner/Repo": repo(connection([deployment("merge", "SUCCESS")])) })(...args);
+    },
+  });
+  const pending = tracker.enrich("t", dashboard());
+  await entered;
+  environment = "new";
+  tracker.invalidate();
+  release();
+  await assert.rejects(pending, DeploymentMappingChanged);
+  assert.equal((await tracker.enrich("t", dashboard())).closed[0].deployments![0].status, "deployed");
+  assert.deepEqual(requested, ["old", "new"]);
 });
 
 test("persistent milestones survive restart, isolate viewers and mappings, preserve other accounts", async () => {

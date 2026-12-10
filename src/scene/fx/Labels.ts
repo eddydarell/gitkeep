@@ -1,9 +1,12 @@
 import * as THREE from "three";
+import type { Actor } from "../actors/Actor";
 
 export interface LabelSpec {
   kind: "agent" | "apprentice" | "villager" | "pet" | "threat" | "guard";
   title: string;
   subtitle?: string;
+  /** Name of the session an agent runs in; long names are ellipsized and scroll. */
+  session?: string;
   chip?: string;
   chipTone?: "idle" | "thinking" | "working" | "attention" | "skill" | "web" | "danger";
   /** 0..1 shows a health bar. */
@@ -17,6 +20,9 @@ interface LabelEntry {
   element: HTMLDivElement;
   title: HTMLElement;
   subtitle: HTMLElement;
+  session: HTMLElement;
+  /** The session line still has to be measured for overflow once it is on screen. */
+  sessionPending: boolean;
   chip: HTMLElement;
   bar: HTMLElement;
   fill: HTMLElement;
@@ -42,7 +48,7 @@ export class Labels {
     let entry = this.entries.get(id);
     if (!entry) entry = this.create(id, spec);
     entry.spec = spec;
-    const signature = JSON.stringify([spec.kind, spec.title, spec.subtitle, spec.chip, spec.chipTone, spec.selected, spec.health === undefined ? -1 : Math.round(spec.health * 50)]);
+    const signature = JSON.stringify([spec.kind, spec.title, spec.subtitle, spec.session, spec.chip, spec.chipTone, spec.selected, spec.health === undefined ? -1 : Math.round(spec.health * 50)]);
     if (signature === entry.signature) return;
     entry.signature = signature;
     entry.size = null;
@@ -50,6 +56,11 @@ export class Labels {
     entry.title.textContent = spec.title;
     entry.subtitle.textContent = spec.subtitle ?? "";
     entry.subtitle.hidden = !spec.subtitle;
+    entry.session.textContent = spec.session ?? "";
+    entry.session.title = spec.session ?? "";
+    entry.session.hidden = !spec.session;
+    entry.session.classList.remove("scrolling");
+    entry.sessionPending = Boolean(spec.session);
     entry.chip.textContent = spec.chip ?? "";
     entry.chip.hidden = !spec.chip;
     entry.chip.dataset.tone = spec.chipTone ?? "idle";
@@ -71,9 +82,23 @@ export class Labels {
     window.setTimeout(() => popup.remove(), 1900);
   }
 
+  /** Soldiers normally have no nameplate, so create one when they speak. */
+  sayForActor(actor: Actor, text: string, ms?: number, maxChars?: number) {
+    const fallback = actor.soldier ? {
+      spec: { kind: "villager" as const, title: actor.name, subtitle: actor.role },
+      position: new THREE.Vector3(actor.object.position.x, actor.object.position.y + actor.species.height + 0.35, actor.object.position.z),
+    } : undefined;
+    this.say(actor.id, text, ms, maxChars, fallback);
+  }
+
   /** Shows a speech bubble above a character for a few seconds; the name tag stays visible while it is up. */
-  say(id: string, text: string, ms = 4200, maxChars = 150) {
-    const entry = this.entries.get(id);
+  say(id: string, text: string, ms = 4200, maxChars = 150, fallback?: { spec: LabelSpec; position: THREE.Vector3 }) {
+    let entry = this.entries.get(id);
+    if (!entry && fallback) {
+      this.set(id, fallback.spec);
+      this.position(id, fallback.position);
+      entry = this.entries.get(id);
+    }
     if (!entry) return;
     window.clearTimeout(entry.bubbleTimer);
     entry.bubble?.remove();
@@ -117,6 +142,15 @@ export class Labels {
         entry.element.style.display = shown ? "" : "none";
       }
       if (!shown) return;
+      if (entry.sessionPending) {
+        entry.sessionPending = false;
+        const overflow = entry.session.scrollWidth - entry.session.clientWidth;
+        if (overflow > 1) {
+          entry.session.style.setProperty("--shift", `${overflow + 4}px`);
+          entry.session.style.setProperty("--scroll-time", `${Math.max(4, (overflow + 4) / 18 + 3).toFixed(1)}s`);
+          entry.session.classList.add("scrolling");
+        }
+      }
       visible.push({
         entry,
         x: (this.projected.x * 0.5 + 0.5) * width,
@@ -166,15 +200,18 @@ export class Labels {
     chip.className = "scene-label-chip";
     head.append(title, chip);
     const subtitle = document.createElement("small");
+    const session = document.createElement("div");
+    session.className = "scene-label-session";
+    session.hidden = true;
     const bar = document.createElement("div");
     bar.className = "scene-label-bar";
     const fill = document.createElement("i");
     bar.appendChild(fill);
-    element.append(head, subtitle, bar);
+    element.append(head, subtitle, session, bar);
     element.style.display = "none";
     this.container.appendChild(element);
     const entry: LabelEntry = {
-      element, title, subtitle, chip, bar, fill, anchor: new THREE.Vector3(), spec, visible: false, signature: "", size: null,
+      element, title, subtitle, session, sessionPending: false, chip, bar, fill, anchor: new THREE.Vector3(), spec, visible: false, signature: "", size: null,
       bubble: null, bubbleUntil: 0, bubbleTimer: 0,
     };
     this.entries.set(id, entry);

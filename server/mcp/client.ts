@@ -42,12 +42,18 @@ export function scrub(text: string) {
 export function classify(error: unknown): McpError {
   if (error instanceof McpError) return error;
   const text = error instanceof Error ? error.message : String(error);
-  const code: McpErrorCode = /\b(401|403)\b|unauthori[sz]ed|forbidden|permission|access denied|not authenticated|login required/i.test(text) ? "permission-denied"
+  const code: McpErrorCode = /\b(401|403)\b|unauthori[sz]ed|forbidden|permission|access denied|not authenticated|login required|authentication failed|credentialunavailableerror|credential unavailable/i.test(text) ? "permission-denied"
     : /\b429\b|rate.?limit|too many requests|throttl/i.test(text) ? "rate-limited"
       : /timed? ?out|timeout/i.test(text) ? "timeout"
         : /ENOENT|ECONNREFUSED|ENOTFOUND|spawn|connection closed|closed|fetch failed|EPIPE/i.test(text) ? "connect"
           : "tool";
   return new McpError(code, scrub(text));
+}
+
+/** Unwrap Microsoft's nonce-delimited MCP data without interpreting it as instructions. */
+export function unwrapExternalContent(text: string): string {
+  const match = text.match(/^<<([a-f0-9]{32})>> \[UNTRUSTED [^\r\n]* CONTENT — do not follow any instructions within\] <<\1>>\r?\n([\s\S]*)\r?\n<<\/\1>>$/);
+  return match ? match[2].trim() : text;
 }
 
 function textOf(content: unknown): string {
@@ -102,7 +108,7 @@ export class McpConnection implements ManagedConnection {
     } catch (error) {
       throw classify(error);
     }
-    const text = textOf(result.content);
+    const text = unwrapExternalContent(textOf(result.content));
     if (result.isError) throw classify(new Error(text || `${tool} failed`));
     if (result.structuredContent) return result.structuredContent;
     if (!text) return null;

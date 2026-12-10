@@ -2,6 +2,9 @@ export interface WatchReport {
   currentThreat: string | null;
   recentAttacks: readonly string[];
   underAttack: boolean;
+  raining: boolean;
+  snowy: boolean;
+  wetness: number;
   residents: number;
   animals: number;
   guards: number;
@@ -21,7 +24,7 @@ function pick<T>(items: readonly T[], random: () => number): T {
 
 export function guardDialogue(random: () => number, report: WatchReport): string {
   const topic = random();
-  if (topic < 1 / 3) {
+  if (topic < 1 / 4) {
     if (report.underAttack && report.currentThreat) {
       return `We're holding the line against ${report.currentThreat}. Keep to safety.`;
     }
@@ -33,7 +36,13 @@ export function guardDialogue(random: () => number, report: WatchReport): string
     }
     return "No attacks on my watch yet. Let's keep it that way.";
   }
-  if (topic < 2 / 3) {
+  if (topic < 1 / 2) {
+    if (report.raining) return "The rain makes the paths slippery. Mind the puddles on your way home.";
+    if (report.snowy) return "The snow makes for a quiet watch. Keep warm out there.";
+    if (report.wetness > 0.2) return "The rain has passed, but the paths are still wet. Watch your step.";
+    return "Clear skies tonight. Good weather for keeping watch.";
+  }
+  if (topic < 3 / 4) {
     return `Watch report: ${report.residents} residents, ${report.animals} animals, and ${report.guards} guards on patrol.`;
   }
   return pick(WATCH_LINES, random);

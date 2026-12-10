@@ -61,6 +61,24 @@ function stringMap(value: unknown, env: NodeJS.ProcessEnv, missing: string[]): R
   return out;
 }
 
+/** Expands optional adapter options; an unset placeholder omits that option instead of disabling the connector. */
+function interpolateOption(value: unknown, env: NodeJS.ProcessEnv): unknown {
+  if (typeof value === "string") {
+    const absent: string[] = [];
+    const result = interpolate(value, env, absent);
+    return absent.length ? undefined : result;
+  }
+  if (Array.isArray(value)) return value.flatMap((item) => {
+    const resolved = interpolateOption(item, env);
+    return resolved === undefined ? [] : [resolved];
+  });
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
+    const resolved = interpolateOption(item, env);
+    return resolved === undefined ? [] : [[key, resolved]];
+  }));
+  return value;
+}
+
 function allowedUrl(value: string) {
   try {
     const url = new URL(value);
@@ -86,10 +104,12 @@ export function parseMcpConfig(raw: unknown, known: string[], env: NodeJS.Proces
     const missing: string[] = [];
     const env_ = stringMap(entry.env, env, missing);
     const headers = stringMap(entry.headers, env, missing);
-    const args = entry.args === undefined ? [] : strings(entry.args);
+    const rawArgs = entry.args === undefined ? [] : strings(entry.args);
+    const args = rawArgs?.map((arg) => interpolate(arg, env, missing)) ?? null;
     if (!env_ || !headers || !args) { fail("env, headers and args must be strings"); continue; }
     if (transport === "stdio" && (typeof entry.command !== "string" || !entry.command.trim())) { fail("stdio servers need a command"); continue; }
     const url = typeof entry.url === "string" ? interpolate(entry.url, env, missing) : undefined;
+    const options = isRecord(entry.options) ? interpolateOption(entry.options, env) as Record<string, unknown> : {};
     if (transport === "http" && (!url || !allowedUrl(url))) { fail("http servers need an https url (http is only allowed for localhost)"); continue; }
     if (missing.length) { fail(`set the environment variable${missing.length > 1 ? "s" : ""} ${[...new Set(missing)].join(", ")}`); continue; }
     const allow = entry.allowTools === undefined ? undefined : strings(entry.allowTools);
@@ -108,7 +128,7 @@ export function parseMcpConfig(raw: unknown, known: string[], env: NodeJS.Proces
       headers,
       enabled: entry.enabled !== false,
       allowTools: allow,
-      options: isRecord(entry.options) ? entry.options : {},
+      options,
       pollSeconds: Number.isFinite(poll) ? Math.min(3600, Math.max(30, Math.round(poll))) : 60,
     });
   }

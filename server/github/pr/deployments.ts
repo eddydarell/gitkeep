@@ -17,8 +17,11 @@ interface Deployment {
   successUrl: string | null;
   uncertainHistory: boolean;
 }
-interface Evidence { deployments: Deployment[]; incomplete: boolean }
+interface Evidence { deployments: Deployment[]; incomplete: boolean; currentIncomplete: boolean }
 type RepoEvidence = Map<DeploymentEnvironment, Evidence>;
+
+/** A settings change invalidated a deployment read that was still in flight. */
+export class DeploymentMappingChanged extends Error {}
 
 /** Minimal, account-scoped evidence persisted by the caller. */
 export interface DeploymentMilestone {
@@ -48,7 +51,7 @@ export interface DeploymentTrackerOptions {
   maxEnrichMs?: number;
   maxContainmentEntries?: number;
   /** Map the canonical stage to the actual GitHub environment name. */
-  environmentName?: (repo: string, stage: DeploymentEnvironment) => string;
+  environmentName?: (repo: string, stage: DeploymentEnvironment, viewer?: string) => string | undefined;
 }
 
 function splitRepo(repo: string): [string, string] | null {
@@ -74,15 +77,18 @@ function result(environment: DeploymentEnvironment, status: PrDeployment["status
 function parseEvidence(connection: any, errored: boolean, now: number): Evidence | undefined {
   if (!connection || !Array.isArray(connection.nodes) || typeof connection.pageInfo?.hasNextPage !== "boolean") return undefined;
   let incomplete = errored || connection.pageInfo.hasNextPage;
+  let currentIncomplete = errored;
   const deployments: Deployment[] = [];
   for (const n of connection.nodes) {
     if (!n || typeof n.commitOid !== "string" || !n.commitOid || typeof n.createdAt !== "string") {
       incomplete = true;
+      currentIncomplete = true;
       continue;
     }
     const validLatest = n.latestStatus === null || (n.latestStatus && typeof n.latestStatus.state === "string" && typeof n.latestStatus.createdAt === "string");
     const validHistory = n.statuses && Array.isArray(n.statuses.nodes) && typeof n.statuses.pageInfo?.hasNextPage === "boolean";
     if (!validLatest || !validHistory) incomplete = true;
+    if (!validLatest) currentIncomplete = true;
     const statuses = validHistory ? n.statuses.nodes : [];
     if (statuses.some((s: any) => !s || typeof s.state !== "string" || typeof s.createdAt !== "string")) incomplete = true;
     const successes = [...statuses, n.latestStatus].filter((s: any) => s?.state === "SUCCESS" && typeof s.createdAt === "string")
@@ -101,7 +107,7 @@ function parseEvidence(connection: any, errored: boolean, now: number): Evidence
       uncertainHistory,
     });
   }
-  return { deployments, incomplete };
+  return { deployments, incomplete, currentIncomplete };
 }
 
 function makeQuery(repos: string[], nameOf: (repo: string, stage: DeploymentEnvironment) => string) {
@@ -123,11 +129,11 @@ function makeQuery(repos: string[], nameOf: (repo: string, stage: DeploymentEnvi
   return { query: `query Deployments(${declarations.join(", ")}) { ${fields.join(" ")} }`, variables, count: fields.length };
 }
 
-/** Tracks observed historical arrival, not what is currently deployed; milestones can be persisted by the caller. */
+/** Tracks historical arrival and the version reported by the latest successful deployment record. */
 export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) {
   const now = options.now ?? Date.now;
   const transport = options.transport ?? fetchTransport;
-  const nameOf = (repo: string, stage: DeploymentEnvironment) => options.environmentName?.(repo, stage) ?? options.environmentNames?.[repo.toLowerCase()]?.[stage] ?? stage;
+  const nameOf = (repo: string, stage: DeploymentEnvironment, viewer?: string) => options.environmentName?.(repo, stage, viewer) ?? options.environmentNames?.[repo.toLowerCase()]?.[stage] ?? stage;
   const ttl = Math.max(0, options.cacheTtlMs ?? 60_000);
   const budgetMax = Math.max(0, Math.floor(options.maxCompareRequests ?? 40));
   const timeBudget = Math.max(0, options.maxEnrichMs ?? 15_000);
@@ -142,6 +148,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
   let dirty = false;
   let identity: string | null = null;
   let cursor = 0;
+  let generation = 0;
   const loadMilestones = () => loaded ??= (async () => {
     try {
       const rows = await options.loadMilestones?.();
@@ -181,7 +188,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
     return body.status === "identical" || body.status === "ahead";
   });
 
-  async function load(token: string, names: string[], deadline: number): Promise<Map<string, RepoEvidence>> {
+  async function load(token: string, names: string[], deadline: number, mapping: (repo: string, stage: DeploymentEnvironment) => string, startedGeneration: number): Promise<Map<string, RepoEvidence>> {
     const output = new Map<string, RepoEvidence>();
     const missing: string[] = [];
     for (const repo of names) {
@@ -192,7 +199,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
     for (let start = 0; start < missing.length; start += 15) {
       if (now() >= deadline) break;
       const batch = missing.slice(start, start + 15);
-      const request = makeQuery(batch, nameOf);
+      const request = makeQuery(batch, mapping);
       if (!request.count) continue;
       try {
         const response = await transport(token, request.query, request.variables, Math.max(1, Math.min(10_000, Math.floor(deadline - now()))));
@@ -210,7 +217,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
           });
           output.set(repo, evidence);
           // Retry partial responses on the next poll rather than caching errors.
-          if (!errors.length && evidence.size === STAGES.length) boundedSet(repos, repo, { at: now(), evidence }, 200);
+          if (generation === startedGeneration && !errors.length && evidence.size === STAGES.length) boundedSet(repos, repo, { at: now(), evidence }, 200);
         });
       } catch (error) {
         if (error instanceof GithubError && error.code === "rate-limited") throw error;
@@ -221,18 +228,24 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
   }
 
   return {
+    invalidate() { generation++; repos.clear(); pairs.clear(); cursor = 0; },
     async enrich(token: string, dashboard: PrDashboard): Promise<PrDashboard> {
+      const startedGeneration = generation;
       const deadline = now() + timeBudget;
       // A token fingerprint prevents a token with fewer permissions reusing evidence from another token.
       const nextIdentity = dashboard.viewer?.login ? `${dashboard.viewer.login.toLowerCase()}:${createHash("sha256").update(token).digest("hex")}` : null;
       if (!nextIdentity || identity !== nextIdentity) { repos.clear(); pairs.clear(); cursor = 0; identity = nextIdentity; }
       await loadMilestones();
+      if (startedGeneration !== generation) throw new DeploymentMappingChanged();
       const closed = dashboard.closed.map((pr) => ({ ...pr, deployments: STAGES.map((stage) =>
         result(stage, pr.state === "CLOSED" && !pr.mergedAt ? "not-applicable" : "unknown",
           pr.state === "CLOSED" && !pr.mergedAt ? "Not applicable: pull request was closed without merging" : "Deployment evidence unavailable")) }));
       if (!nextIdentity) return { ...dashboard, closed };
       const eligible = closed.filter((pr) => (pr.state === "MERGED" || !!pr.mergedAt) && !!pr.mergeCommitOid);
-      const evidence = await load(token, [...new Set(eligible.map((pr) => pr.repo))], deadline);
+      const names = new Map(eligible.flatMap((pr) => STAGES.map((stage) => [`${pr.repo.toLowerCase()}@${stage}`, nameOf(pr.repo, stage, dashboard.viewer!.login.toLowerCase())] as const)));
+      const mapping = (repo: string, stage: DeploymentEnvironment) => names.get(`${repo.toLowerCase()}@${stage}`) ?? stage;
+      const evidence = await load(token, [...new Set(eligible.map((pr) => pr.repo))], deadline, mapping, startedGeneration);
+      if (startedGeneration !== generation) throw new DeploymentMappingChanged();
       let budget = budgetMax;
       const tasks = eligible.flatMap((pr) => STAGES.map((stage) => ({ pr, stage })));
       const offset = tasks.length ? cursor % tasks.length : 0;
@@ -241,7 +254,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
       for (let i = 0; i < tasks.length; i++) {
         const { pr, stage } = tasks[(offset + i) % tasks.length];
         const milestone: Omit<DeploymentMilestone, "reached"> = { viewer: dashboard.viewer!.login, repo: pr.repo, prId: pr.id,
-          prNumber: pr.number, mergeSha: pr.mergeCommitOid!, stage, environmentName: nameOf(pr.repo, stage) };
+          prNumber: pr.number, mergeSha: pr.mergeCommitOid!, stage, environmentName: mapping(pr.repo, stage) };
         const key = milestoneKey(milestone);
         const previous = milestones.get(key)?.reached;
         const data = evidence.get(pr.repo)?.get(stage);
@@ -293,6 +306,7 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
           set(result(stage, status, `Deployment attempt ${status} for ${stage}; arrival not observed`, attempt));
         } else set(result(stage, "pending", `No containing successful deployment observed for ${stage}`));
       }
+      if (startedGeneration !== generation) throw new DeploymentMappingChanged();
       if (dirty && options.saveMilestones) {
         try { await options.saveMilestones([...milestones.values()]); dirty = false; } catch { /* Retry on a later refresh. */ }
       }
@@ -300,7 +314,36 @@ export function createDeploymentTracker(options: DeploymentTrackerOptions = {}) 
         if ((pr.state === "MERGED" || pr.mergedAt) && !pr.mergeCommitOid) {
           pr.deployments = STAGES.map((stage) => result(stage, "unknown", "Merge commit SHA unavailable"));
         }
+        for (const stage of pr.deployments ?? []) {
+          const unknown = { status: "unknown" as const, url: null, updatedAt: null, version: null };
+          if (pr.state === "CLOSED" && !pr.mergedAt) {
+            stage.reportedLive = { ...unknown, status: "not-applicable" };
+            continue;
+          }
+          stage.reportedLive = unknown;
+          const data = evidence.get(pr.repo)?.get(stage.environment);
+          // Older history can be truncated without invalidating the latest complete successful record.
+          if (!pr.mergeCommitOid || !data || data.currentIncomplete) continue;
+          const activeIndex = data.deployments.findIndex((deployment) => deployment.state === "SUCCESS");
+          if (activeIndex < 0 || data.deployments.slice(0, activeIndex).some((deployment) => !deployment.state)) continue;
+          const active = data.deployments[activeIndex];
+          const pair = JSON.stringify([pr.repo.toLowerCase(), pr.mergeCommitOid, active.sha]);
+          let contained: boolean | undefined = active.sha === pr.mergeCommitOid ? true : pairs.get(pair);
+          if (contained === undefined && budget > 0 && now() < deadline) {
+            budget--;
+            try {
+              contained = await compare(token, pr.repo, pr.mergeCommitOid, active.sha, Math.max(1, Math.min(10_000, Math.floor(deadline - now()))));
+              boundedSet(pairs, pair, contained, pairMax);
+            } catch (error) {
+              if (error instanceof GithubError && error.code === "rate-limited") throw error;
+            }
+          }
+          if (contained !== undefined) stage.reportedLive = {
+            status: contained ? "included" : "not-included", url: active.url, updatedAt: active.statusAt, version: active.sha,
+          };
+        }
       }
+      if (startedGeneration !== generation) throw new DeploymentMappingChanged();
       return { ...dashboard, closed };
     },
   };

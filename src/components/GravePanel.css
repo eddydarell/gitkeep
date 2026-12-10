@@ -10,6 +10,10 @@
 .grave-tokens > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .grave-tokens span { display: grid; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border); font: 600 14px var(--font-mono); }
 .grave-tokens small { font: 500 9.5px var(--font-mono); letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.grave-context { display: grid; gap: 8px; min-width: 0; }
+.grave-context h3, .grave-context p { margin: 0; }
+.grave-context p, .grave-context small { color: var(--muted); font-size: 12px; }
+.grave-context pre { margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; border-radius: 8px; background: var(--card-2); font: 12px/1.5 var(--font-mono); }
 .grave-trail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .grave-trail li { display: flex; gap: 10px; font-size: 12px; color: var(--muted); }
 .grave-trail time { font: 11px var(--font-mono); color: var(--dim); flex-shrink: 0; }

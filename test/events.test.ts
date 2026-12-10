@@ -136,3 +136,13 @@ test("estimates follow the model that produced the tokens when a session switche
   tracker.apply("s", { ...zero, input: 3_000_000 }, 0, { providerID: "anthropic", id: "claude-haiku" });
   assert.ok(Math.abs(tracker.session("s")!.estimatedUsd - (3 + 2)) < 1e-9, "1M tokens at the sonnet price plus 2M at the haiku price");
 });
+
+test("a question form raises attention for its session until answered", () => {
+  const calls = new Map<string, string>();
+  const asked = interpretEvent(event("form.created", { form: { id: "f", sessionID: "s", title: "Pick one", fields: [] } }), calls)!;
+  assert.equal(asked.sessionId, "s");
+  assert.equal(asked.state, "attention");
+  assert.equal(asked.activity, "permission");
+  assert.equal(interpretEvent(event("form.replied", { id: "f", sessionID: "s" }), calls)!.state, "working");
+  assert.equal(interpretEvent(event("form.cancelled", { id: "f", sessionID: "s" }), calls)!.state, "working");
+});

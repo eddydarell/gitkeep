@@ -3,6 +3,10 @@ import { Sfx } from "./audio/Sfx";
 import { shouldPlayDuringAttack } from "./audio/threatPolicy";
 import type { SoundCue } from "./world/context";
 
+/** How loud the rain and thunder stay while focus music plays. */
+const FOCUS_RAIN_LEVEL = 0.4;
+const FOCUS_THUNDER_LEVEL = 0.5;
+
 type Cue = "quest" | "spawn" | "permission" | "attack" | "complete" | "focus" | "rest" | "finish";
 
 export class VillageAudio {
@@ -13,6 +17,7 @@ export class VillageAudio {
   private sfx: Sfx | null = null;
   private night = false;
   private ducked = false;
+  private focusMusic = false;
   private raining = false;
   private underAttack = false;
   private enabled = false;
@@ -82,8 +87,16 @@ export class VillageAudio {
     this.applyMusicVolume();
   }
 
+  /** Pomodoro music is playing: the rain bed sits underneath it and thunder is softened, so they blend instead of competing. */
+  setFocusMusic(on: boolean) {
+    if (on === this.focusMusic) return;
+    this.focusMusic = on;
+    this.applyMusicVolume();
+  }
+
   private applyMusicVolume() {
-    this.music?.setVolume(this.musicLevel * (this.night ? 0.55 : 1) * (this.ducked ? 0.45 : 1));
+    const rainBed = this.focusMusic && this.mood === "storm" ? FOCUS_RAIN_LEVEL : 1;
+    this.music?.setVolume(this.musicLevel * (this.night ? 0.55 : 1) * (this.ducked ? 0.45 : 1) * rainBed);
   }
 
   /** Music is turned down at night. */
@@ -111,7 +124,7 @@ export class VillageAudio {
     if (!this.enabled) return;
     if (this.underAttack && !shouldPlayDuringAttack(cue)) return;
     if (!this.context) this.initialize();
-    this.sfx?.play(cue, volume);
+    this.sfx?.play(cue, cue === "thunder" && this.focusMusic ? volume * FOCUS_THUNDER_LEVEL : volume);
   }
 
   /** Epic music while the village is under attack; whimsical music once it has been calm for a while. */
@@ -129,6 +142,7 @@ export class VillageAudio {
   private applyMood(mood: MusicMood) {
     this.mood = mood;
     this.music?.setMood(mood);
+    this.applyMusicVolume();
   }
 
   play(cue: Cue) {

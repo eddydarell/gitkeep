@@ -4,7 +4,14 @@ import type { Agent, TokenCounts } from "../../types";
 export const GRAVE_TTL_MS = 24 * 60 * 60 * 1000;
 export const GRAVE_RECORDS_KEY = "gitkeep-grave-records";
 
-/** What is remembered about a failed run. Only neutral facts: never prompts, reasoning or output. */
+/** A bounded, locally stored snapshot of the failure; it may contain sensitive conversation text. */
+export interface GraveFailureContext {
+  prompt?: string;
+  responses: string[];
+  error?: { type?: string; message?: string; status?: number };
+}
+
+/** What is remembered about a failed run. */
 export interface GraveRecord {
   id: string;
   villageId: string;
@@ -24,6 +31,7 @@ export interface GraveRecord {
   tokens?: TokenCounts;
   costUsd?: number;
   costKind?: "reported" | "estimated";
+  failureContext?: GraveFailureContext;
   /** A stone from before details were kept. */
   legacy?: boolean;
 }
@@ -36,6 +44,8 @@ function parseRecord(value: unknown): GraveRecord | null {
   const raw = value as Record<string, unknown>;
   if (typeof raw.id !== "string" || !finite(raw.failedAt) || !finite(raw.slot)) return null;
   const tokens = raw.tokens && typeof raw.tokens === "object" ? (raw.tokens as Record<string, unknown>) : null;
+  const context = raw.failureContext && typeof raw.failureContext === "object" ? raw.failureContext as Record<string, unknown> : null;
+  const error = context?.error && typeof context.error === "object" ? context.error as Record<string, unknown> : null;
   return {
     id: raw.id.slice(0, 80), villageId: text(raw.villageId, 100) ?? "default", slot: Math.max(0, Math.floor(raw.slot)), failedAt: raw.failedAt,
     agentName: text(raw.agentName, 80) ?? "An agent", role: text(raw.role, 80) ?? "", sessionId: text(raw.sessionId, 100) ?? "", parentSessionId: text(raw.parentSessionId, 100),
@@ -46,6 +56,11 @@ function parseRecord(value: unknown): GraveRecord | null {
     } : undefined,
     costUsd: finite(raw.costUsd) ? raw.costUsd : undefined,
     costKind: raw.costKind === "reported" || raw.costKind === "estimated" ? raw.costKind : undefined,
+    failureContext: context ? {
+      prompt: text(context.prompt, 8000),
+      responses: (Array.isArray(context.responses) ? context.responses : []).slice(-3).map((value) => text(value, 4000)).filter((value): value is string => Boolean(value)),
+      error: error ? { type: text(error.type, 100), message: text(error.message, 2000), status: finite(error.status) ? error.status : undefined } : undefined,
+    } : undefined,
     legacy: raw.legacy === true ? true : undefined,
   };
 }

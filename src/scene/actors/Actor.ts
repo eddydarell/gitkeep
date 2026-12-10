@@ -60,6 +60,10 @@ export interface Actor extends Agent {
   resident?: boolean;
   /** A transient ambient visitor (the bard): not an agent, so agent sync and shelter logic leave it alone. */
   ambient?: boolean;
+  /** Cannot be knocked down by raiders or fire (the frog prince while he ascends). */
+  immune?: boolean;
+  /** Extra height (m) added to where the nameplate and speech bubble float, for actors lifted off the ground. */
+  labelLift?: number;
 
   fade: number;
   fadeTarget: number;

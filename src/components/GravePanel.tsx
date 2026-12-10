@@ -1,7 +1,7 @@
 import { Skull, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { formatTokens, formatUsd, shortModel, totalTokens } from "../format";
-import { GRAVE_TTL_MS, msLeft, type GraveRecord } from "../scene/world/graveRecords";
+import { GRAVE_TTL_MS, msLeft, type GraveFailureContext, type GraveRecord } from "../scene/world/graveRecords";
 import type { ChronicleEntry } from "../types";
 import "./GravePanel.css";
 
@@ -28,7 +28,7 @@ export function summarizeGrave(record: GraveRecord, trail: readonly ChronicleEnt
   const using = record.toolName ? ` while using the ${record.toolName} tool` : record.activity && record.activity !== "idle" ? ` while ${record.activity}` : "";
   const spent = record.tokens && totalTokens(record.tokens) > 0 ? ` It had used ${formatTokens(totalTokens(record.tokens))} tokens${record.costUsd !== undefined ? ` (${formatUsd(record.costUsd)} ${record.costKind ?? ""})` : ""}.` : "";
   const failure = trail.find((entry) => /fail|error/i.test(entry.summary));
-  return `${who}'s run failed${where}${using}.${spent}${failure ? ` The last recorded failure was: “${failure.summary}”.` : ""} Gitkeep does not store prompts or output, so the reason is not recorded.`;
+  return `${who}'s run failed${where}${using}.${spent}${failure ? ` The last recorded failure was: “${failure.summary}”.` : ""}`;
 }
 
 interface GravePanelProps {
@@ -40,6 +40,16 @@ interface GravePanelProps {
 
 export function GravePanel({ record, chronicle, onClose }: GravePanelProps) {
   const [now, setNow] = useState(() => Date.now());
+  const [context, setContext] = useState<GraveFailureContext | undefined>(record.failureContext);
+  useEffect(() => {
+    setContext(record.failureContext);
+    const onContext = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; context: GraveFailureContext }>).detail;
+      if (detail?.id === record.id) setContext(detail.context);
+    };
+    window.addEventListener("gitkeep-grave-context", onContext);
+    return () => window.removeEventListener("gitkeep-grave-context", onContext);
+  }, [record]);
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -87,6 +97,14 @@ export function GravePanel({ record, chronicle, onClose }: GravePanelProps) {
               </div>
             </div>
           )}
+          <div className="grave-context">
+            <h3>Failure details</h3>
+            {context?.error ? <p>{[context.error.type, context.error.status !== undefined ? `HTTP ${context.error.status}` : undefined, context.error.message].filter(Boolean).join(" · ")}</p> : <p>No error details were reported.</p>}
+            {context?.prompt && <><h3>Last prompt</h3><pre>{context.prompt}</pre></>}
+            {context?.responses.map((response, index) => <div key={index}><h3>Response {index + 1}</h3><pre>{response}</pre></div>)}
+            {!context?.prompt && !context?.responses.length && <p>Conversation details are unavailable for this failure.</p>}
+            <small>These excerpts can contain sensitive information and are saved locally with this grave.</small>
+          </div>
           {trail.length > 0 && (
             <div className="grave-trail">
               <h3>Final moments</h3>

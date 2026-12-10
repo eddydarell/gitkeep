@@ -10,14 +10,29 @@ export interface CinematicHost {
   candidates(): Array<{ id: string; position: THREE.Vector3 }>;
   /** Where an actor is now, or null if it is gone. */
   where(id: string): THREE.Vector3 | null;
+  /** Hostile creatures while the village is under attack (empty otherwise), and the defenders fighting them. */
+  battle(): { hostiles: THREE.Vector3[]; defenders: THREE.Vector3[] };
 }
 
-type ShotKind = "orbit" | "follow" | "vantage" | "low";
+type ShotKind = "orbit" | "follow" | "vantage" | "low" | "battle";
+
+/** A shot is only cut short by something of equal or higher priority. */
+export const PRIORITY = { ambient: 0, announcement: 1, significant: 2, attack: 3 } as const;
+
+export interface FocusOptions {
+  radius?: [number, number];
+  height?: [number, number];
+}
 
 interface Shot {
   kind: ShotKind;
   duration: number;
   age: number;
+  priority: number;
+  /** Seconds taken to swing from the previous pose; urgent shots swing faster. */
+  blend: number;
+  /** Which actor a focus shot is on, so a repeat extends it instead of restarting. */
+  subject?: string;
   from: { pos: THREE.Vector3; look: THREE.Vector3 };
   /** Writes the shot's ideal camera pose at `age` seconds. */
   pose: (age: number, pos: THREE.Vector3, look: THREE.Vector3) => boolean;
@@ -25,7 +40,9 @@ interface Shot {
 
 const BLEND = 3;
 const VANTAGES = ["chapel", "windmill", "tavern", "well", "watchtower", "gate", "blacksmith", "house-two-story", "cottage-small", "market-stall"];
-const WEIGHTS: Record<ShotKind, number> = { orbit: 25, follow: 32, vantage: 28, low: 15 };
+const WEIGHTS: Record<Exclude<ShotKind, "battle">, number> = { orbit: 25, follow: 32, vantage: 28, low: 15 };
+const BATTLE_BLEND = 1.4;
+const BATTLE_SCAN = 0.4;
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
@@ -43,6 +60,14 @@ export class Cinematic {
   private readonly want = new THREE.Vector3();
   private readonly wantLook = new THREE.Vector3();
   private readonly smoothLook = new THREE.Vector3();
+  private readonly battleCenter = new THREE.Vector3();
+  private readonly battleBox = new THREE.Box3();
+  private readonly scratch = new THREE.Vector3();
+  private readonly scratchSize = new THREE.Vector3();
+  private frame = 0.016;
+  private battleDistance = 20;
+  private battleFresh = true;
+  private scanIn = 0;
 
   constructor(private readonly host: CinematicHost) {}
 
@@ -73,14 +98,61 @@ export class Cinematic {
     return ground.lengthSq() ? ground : this.host.camera.position.clone().addScaledVector(direction, 20);
   }
 
-  /** Cuts to a character for `seconds`, then carries on with the usual shots. */
-  follow(id: string, seconds: number) {
+  /**
+   * Swings to a character for `seconds`, then carries on with the usual shots. A shot already running at a higher
+   * priority (an attack, say) is left alone; asking again for the same character just keeps the shot going longer.
+   */
+  follow(id: string, seconds: number, priority: number = PRIORITY.announcement, options?: FocusOptions) {
     if (!this.active || !this.host.where(id)) return;
-    this.begin(this.followShot(id, seconds));
+    const shot = this.shot;
+    if (shot && shot.priority > priority) return;
+    if (shot && shot.subject === id && shot.priority === priority) {
+      shot.duration = Math.max(shot.duration, shot.age + seconds);
+      return;
+    }
+    this.begin(this.followShot(id, seconds, options, priority));
   }
 
-  private pick(): ShotKind {
-    const kinds = (Object.keys(WEIGHTS) as ShotKind[]).filter((kind) => kind !== this.last);
+  private battleShot(): Shot | null {
+    if (!this.host.battle().hostiles.length) return null;
+    const angle = Math.random() * Math.PI * 2;
+    const speed = (Math.random() < 0.5 ? -1 : 1) * rand(0.06, 0.1);
+    const lift = rand(0.45, 0.7);
+    const duration = rand(7, 10);
+    this.battleFresh = true;
+    const shot = this.base("battle", duration, (age, pos, look) => {
+      const { hostiles, defenders } = this.host.battle();
+      if (!hostiles.length) return false;
+      const box = this.battleBox.makeEmpty();
+      hostiles.forEach((point) => box.expandByPoint(point));
+      const core = box.getCenter(this.scratch);
+      defenders.forEach((point) => {
+        if (Math.hypot(point.x - core.x, point.z - core.z) < 16) box.expandByPoint(point);
+      });
+      const center = box.getCenter(this.scratch);
+      const radius = box.getSize(this.scratchSize).length() / 2;
+      const distance = Math.min(34, Math.max(13, radius * 1.8 + 10)) * (1 - 0.1 * Math.min(1, age / duration));
+      if (this.battleFresh) {
+        this.battleCenter.copy(center);
+        this.battleDistance = distance;
+        this.battleFresh = false;
+      } else {
+        const ease = 1 - Math.exp(-3 * this.frame);
+        this.battleCenter.lerp(center, ease);
+        this.battleDistance += (distance - this.battleDistance) * ease;
+      }
+      const a = angle + speed * age;
+      const c = this.battleCenter;
+      const ground = this.host.groundAt(c.x, c.z);
+      pos.set(c.x + Math.cos(a) * this.battleDistance, Math.max(c.y, ground) + this.battleDistance * lift + 3, c.z + Math.sin(a) * this.battleDistance);
+      look.set(c.x, Math.max(ground + 1.2, c.y * 0.8 + 0.8), c.z);
+      return true;
+    }, PRIORITY.attack, BATTLE_BLEND);
+    return shot;
+  }
+
+  private pick(): Exclude<ShotKind, "battle"> {
+    const kinds = (Object.keys(WEIGHTS) as Array<Exclude<ShotKind, "battle">>).filter((kind) => kind !== this.last);
     let roll = Math.random() * kinds.reduce((sum, kind) => sum + WEIGHTS[kind], 0);
     for (const kind of kinds) {
       roll -= WEIGHTS[kind];
@@ -97,13 +169,15 @@ export class Cinematic {
   }
 
   private next() {
+    const battle = this.battleShot();
+    if (battle) return this.begin(battle);
     const kind = this.pick();
     const shot = kind === "follow" ? this.randomFollow() : kind === "vantage" ? this.vantageShot() : kind === "low" ? this.lowShot() : this.orbitShot();
     this.begin(shot ?? this.orbitShot());
   }
 
-  private base(kind: ShotKind, duration: number, pose: Shot["pose"]): Shot {
-    return { kind, duration, age: 0, from: { pos: new THREE.Vector3(), look: new THREE.Vector3() }, pose };
+  private base(kind: ShotKind, duration: number, pose: Shot["pose"], priority: number = PRIORITY.ambient, blend = BLEND, subject?: string): Shot {
+    return { kind, duration, age: 0, priority, blend, subject, from: { pos: new THREE.Vector3(), look: new THREE.Vector3() }, pose };
   }
 
   private orbitShot(): Shot {
@@ -153,9 +227,11 @@ export class Cinematic {
     });
   }
 
-  private followShot(id: string, seconds: number): Shot {
-    const radius = rand(10, 13);
-    const height = rand(7, 9);
+  private followShot(id: string, seconds: number, options?: FocusOptions, priority: number = PRIORITY.ambient): Shot {
+    const [rMin, rMax] = options?.radius ?? [10, 13];
+    const [hMin, hMax] = options?.height ?? [7, 9];
+    const radius = rand(rMin, rMax);
+    const height = rand(hMin, hMax);
     const angle = Math.random() * Math.PI * 2;
     const speed = (Math.random() < 0.5 ? -1 : 1) * rand(0.05, 0.08);
     return this.base("follow", seconds, (age, pos, look) => {
@@ -165,7 +241,7 @@ export class Cinematic {
       pos.set(at.x + Math.cos(a) * radius, at.y + height, at.z + Math.sin(a) * radius);
       look.set(at.x, at.y + 1.1, at.z);
       return true;
-    });
+    }, priority, priority > PRIORITY.ambient ? 1.8 : BLEND, id);
   }
 
   private randomFollow(): Shot | null {
@@ -176,6 +252,15 @@ export class Cinematic {
 
   update(delta: number) {
     if (!this.active) return;
+    this.frame = delta;
+    this.scanIn -= delta;
+    if (this.scanIn <= 0) {
+      this.scanIn = BATTLE_SCAN;
+      if (this.shot && this.shot.priority < PRIORITY.attack) {
+        const battle = this.battleShot();
+        if (battle) this.begin(battle);
+      }
+    }
     if (!this.shot) this.next();
     const shot = this.shot!;
     shot.age += delta;
@@ -189,7 +274,7 @@ export class Cinematic {
 
   private apply(delta: number) {
     const shot = this.shot!;
-    const blend = smooth(Math.min(1, shot.age / BLEND));
+    const blend = smooth(Math.min(1, shot.age / shot.blend));
     this.pos.copy(shot.from.pos).lerp(this.want, blend);
     this.smoothLook.copy(shot.from.look).lerp(this.wantLook, blend);
     this.look.lerp(this.smoothLook, 1 - Math.exp(-6 * delta));

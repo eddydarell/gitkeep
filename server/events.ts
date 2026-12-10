@@ -58,7 +58,7 @@ export function interpretEvent(input: unknown, calls: Map<string, string>): Even
   const type = text(event.type) ?? "";
   const props = Object.keys(record(event.data)).length ? record(event.data) : record(event.properties);
   const session = record(props.session);
-  const sessionId = text(props.sessionID) ?? text(session.id);
+  const sessionId = text(props.sessionID) ?? text(session.id) ?? text(record(props.form).sessionID);
   if (!sessionId || !type) return null;
   const location = record(event.location);
   const result: EventInterpretation = { sessionId, type, state: null, directory: text(location.directory) };
@@ -84,10 +84,10 @@ export function interpretEvent(input: unknown, calls: Map<string, string>): Even
   } else if (type.includes("skill.activated")) {
     result.toolName = "skill";
     result.activity = "skill";
-  } else if (type.includes("permission.asked")) {
+  } else if (type.includes("permission.asked") || type.includes("form.created")) {
     result.activity = "permission";
   } else if (type.includes("reasoning.started") || type.includes("step.started") || type.includes("execution.started") ||
-             type.includes("permission.replied") || type.includes("retry.scheduled") || type.includes("compaction.ended") ||
+             type.includes("permission.replied") || type.includes("form.replied") || type.includes("form.cancelled") || type.includes("retry.scheduled") || type.includes("compaction.ended") ||
              type.includes("compaction.failed") || type.includes("shell.ended")) {
     result.activity = "thinking";
   } else if (type.includes("text.started")) {
@@ -103,6 +103,7 @@ export function interpretEvent(input: unknown, calls: Map<string, string>): Even
     result.activity = "idle";
   }
   result.state = state;
+  if (type.includes("execution.failed")) result.outcome = "failure";
 
   if (type.includes("usage.updated")) {
     const tokens = parseTokens(props.tokens);

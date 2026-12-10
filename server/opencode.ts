@@ -4,6 +4,7 @@ import type { Agent, SetupStatus, Village } from "../src/types.js";
 import { reconciledAgentState } from "./privacy.js";
 import { parseModel, parseTokens } from "./events.js";
 import type { Price } from "./usage.js";
+import type { VillageDirectory } from "./harness/registry.js";
 
 type Dynamic = Record<string, unknown>;
 let client: ReturnType<typeof OpenCode.make> | null = null;
@@ -40,14 +41,40 @@ export async function startOpenCode(): Promise<SetupStatus> {
 }
 
 export async function reconcileVillage(village: Village, directory = village.path, branch = village.branch, previousAgents: Agent[] = []): Promise<Agent[]> {
-  if (!client) return [];
+  return reconcileSessions(directory, previousAgents, () => ({ villageId: village.id, branch }));
+}
+
+/** Reconcile the shared service across projects, including sessions with no registered realm. */
+export async function reconcileUniversal(previousAgents: Agent[], match: (directory: string) => VillageDirectory | undefined, source = client): Promise<Agent[]> {
+  return reconcileSessions(undefined, previousAgents, (directory) => match(directory), source);
+}
+
+async function reconcileSessions(directory: string | undefined, previousAgents: Agent[], match: (directory: string) => { villageId: string; branch?: string } | undefined, source = client): Promise<Agent[]> {
+  if (!source) return [];
   try {
-    const [response, activeSessions, pendingPermissions] = await Promise.all([
-      client.session.list({ directory }),
-      client.session.active().catch(() => null),
-      client.permission.request.list().catch(() => []),
+    const [response, activeSessions, pendingPermissions, pendingForms] = await Promise.all([
+      source.session.list({ directory, limit: 200 }),
+      source.session.active().catch(() => null),
+      source.permission.request.list().catch(() => []),
+      Promise.resolve().then(() => source.form.list()).catch(() => null),
     ]);
-    const list = Array.isArray(response.data) ? response.data : [];
+    const askingSessions = new Set<string>();
+    const formList = record(pendingForms).data;
+    (Array.isArray(formList) ? formList : []).forEach((item) => {
+      const sessionID = str(record(item).sessionID);
+      if (sessionID) askingSessions.add(sessionID);
+    });
+    const list = Array.isArray(response.data) ? [...response.data] : [];
+    if (!directory) {
+      let cursor = response.cursor?.next;
+      const visited = new Set<string>();
+      while (cursor && !visited.has(cursor)) {
+        visited.add(cursor);
+        const page = await source.session.list({ limit: 200, cursor });
+        list.push(...page.data);
+        cursor = page.cursor?.next;
+      }
+    }
     const active = record(activeSessions);
     const pending = new Map<string, Dynamic>();
     const pendingRequestList = record(pendingPermissions).data;
@@ -56,13 +83,15 @@ export async function reconcileVillage(village: Village, directory = village.pat
       const sessionID = str(request.sessionID);
       if (sessionID) pending.set(sessionID, request);
     });
-    return list.slice(0, 200).map((item, index) => {
+    return (directory ? list.slice(0, 200) : list).map((item, index) => {
       const session = record(item);
+      const sessionDirectory = str(record(session.location).directory, directory ?? "");
+      const realm = match(sessionDirectory);
       const id = str(session.id, `unknown-${index}`);
       const permissionRequest = pending.get(id);
       const state = reconciledAgentState(
         activeSessions === null ? undefined : record(active[id]).type === "running",
-        Boolean(permissionRequest),
+        Boolean(permissionRequest) || askingSessions.has(id),
         previousAgents.find((agent) => agent.sessionId === id)?.state,
       );
       const tokens = record(session.tokens);
@@ -76,15 +105,16 @@ export async function reconcileVillage(village: Village, directory = village.pat
         state,
         kind: "agent" as const,
         color: state === "attention" ? "#c97c5c" : state === "working" ? "#8eaa77" : "#c6a45d",
-        villageId: village.id,
-        location: directory,
-        branch,
+        villageId: realm?.villageId,
+        location: sessionDirectory,
+        branch: realm?.branch,
         inputTokens: typeof tokens.input === "number" ? tokens.input : undefined,
         outputTokens: typeof tokens.output === "number" ? tokens.output : undefined,
         tokens: parsedTokens,
         reportedCostUsd: typeof session.cost === "number" ? session.cost : undefined,
         model: parseModel(session.model),
         parentSessionId: parentId || undefined,
+        sessionTitle: str(session.title).slice(0, 120) || undefined,
         permission: permissionRequest ? {
           requestId: str(permissionRequest.id),
           action: str(permissionRequest.action, "OpenCode action"),
@@ -111,6 +141,13 @@ export async function subscribeEvents(onEvent: (event: unknown) => void) {
     close: () => controller.abort(),
     done: task,
   };
+}
+
+/** Fetch conversation only for a failure snapshot; callers bound and filter the result. */
+export async function exportOpenCodeMessages(sessionID: string) {
+  if (!client) throw new Error("OpenCode is not connected");
+  const result = await client.session.export({ sessionID });
+  return result.messages;
 }
 
 export async function createOpenCodeSession(directory: string, title: string) {

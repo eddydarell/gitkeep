@@ -7,3 +7,8 @@
 .work-setup pre { margin: 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border); font: 11px/1.5 var(--font-mono); overflow-x: auto; color: var(--fg); }
 .work-launch .level-chip { margin-left: 2px; }
 .work-launch.has-work { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.work-scope { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.work-scope summary { cursor: pointer; color: var(--accent); }
+.work-scope label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.work-scope p { margin: 6px 0; }
+.work-projects { max-height: 180px; overflow-y: auto; margin: 4px 0 8px 18px; }

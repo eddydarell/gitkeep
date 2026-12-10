@@ -123,7 +123,7 @@ test("agent snapshots keep only real agents and no private fields, and merge wit
   ], T0);
   assert.equal(snapshot.length, 1);
   assert.equal(snapshot[0].model, "anthropic/sonnet");
-  assert.deepEqual(Object.keys(snapshot[0]).sort(), ["harness", "model", "name", "parentSessionId", "role", "seenAt", "sessionId"]);
+  assert.deepEqual(Object.keys(snapshot[0]).sort(), ["harness", "model", "name", "parentSessionId", "role", "seenAt", "sessionId", "sessionTitle"]);
   const same = mergeAgents(snapshot, snapshot);
   assert.equal(same, snapshot);
   assert.equal(mergeAgents(snapshot, [{ ...snapshot[0], sessionId: "s3" }]).length, 2);
@@ -257,4 +257,16 @@ test("the music folder lists audio only and refuses paths outside it", async () 
   assert.equal(await trackPath(root, trackId("../" + outside.split("/").pop())), null);
   assert.equal(await trackPath(root, trackId("notes.txt")), null);
   assert.equal(await trackPath(root, trackId("/etc/passwd")), null);
+});
+
+test("agent session titles are recorded and the CSV exports session ids", () => {
+  const seen = snapshotAgents([{ kind: "agent", state: "working", sessionId: "ses_abc", name: "Agent abc", role: "build", sessionTitle: "Fix login" }], T0);
+  assert.equal(seen[0].sessionTitle, "Fix login");
+  const late = mergeAgents(snapshotAgents([{ kind: "agent", state: "working", sessionId: "ses_abc", name: "Agent abc", role: "build" }], T0), seen);
+  assert.equal(late[0].sessionTitle, "Fix login");
+  const run = tick(createRun(input(), T0), T0 + 25 * MIN).run;
+  const csv = toCsv([{ ...finishRun(run, T0 + 26 * MIN), agents: seen }]);
+  const [header, row] = csv.split("\n");
+  assert.ok(header.includes("agent_session_ids"));
+  assert.ok(row.includes("ses_abc") && row.includes('"Fix login"'));
 });

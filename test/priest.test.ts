@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assetForAgent } from "../src/scene/AssetRegistry.js";
 import { BATTLE_VERSES, STORM_VERSES, VERSES, pickVerse } from "../src/scene/world/verses.js";
+import { Priest } from "../src/scene/world/Priest.js";
+import * as THREE from "three";
 
 function seeded(seed: number) {
   let state = seed >>> 0;
@@ -10,6 +12,29 @@ function seeded(seed: number) {
     return state / 4294967296;
   };
 }
+
+test("Father Aldric queues connector news and does not repeat it immediately", () => {
+  const said: string[] = [];
+  const actors = new Map<string, any>();
+  const ctx: any = {
+    actors, random: () => 0.5, now: () => 0, onClick: () => {}, center: { x: 0, z: 0 }, landmark: () => ({ x: 0, z: 0 }),
+    phase: "day", raining: false, underAttack: false,
+    nav: { bestCellNear: () => ({ x: 0, z: 0 }) }, loco: { occupied: () => false },
+    say: (_actor: unknown, line: string) => said.push(line),
+    spawn: (agent: { id: string }) => {
+      const actor = { id: agent.id, mode: "tending", fadeTarget: 1, disposed: false, moving: false, object: new THREE.Group(), tilt: new THREE.Group(), species: { radius: 0.4, walk: 1 } };
+      actors.set(agent.id, actor);
+      return actor;
+    },
+  };
+  const priest = new Priest(ctx);
+  priest.announce("Azure DevOps connection needs attention");
+  priest.announce("Azure DevOps connection needs attention");
+  priest.update(0.1, 0);
+  priest.update(0.1, 0.1);
+  priest.update(0.1, 0.2);
+  assert.deepEqual(said, ["Azure DevOps connection needs attention"]);
+});
 
 test("pickVerse never repeats the last verse", () => {
   const random = seeded(7);

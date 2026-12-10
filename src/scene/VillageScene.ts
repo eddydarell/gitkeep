@@ -20,6 +20,7 @@ import { ownMaterials, prepareModel, setModelOpacity } from "./actors/AnimRig";
 import { AgentVisual } from "./agents/AgentVisual";
 import { ACTIVITY_LABEL, disposeObject } from "./agents/poses";
 import { Labels, type LabelSpec } from "./fx/Labels";
+import { timePortal } from "./fx/TimePortal";
 import { Particles, Slashes } from "./fx/Particles";
 import { Atmosphere } from "./world/Atmosphere";
 import { Campfire } from "./world/Campfire";
@@ -36,18 +37,21 @@ import { Ecology, type WildlifeTrigger } from "./world/Ecology";
 import { GiftShower } from "./world/GiftShower";
 import { applyGreetingPose, beginGreeting, canGreet, updateGreeting } from "./world/Greetings";
 import { habitatFor, interestFor } from "./world/habitat";
+import { agentRoamingDestination } from "./world/agentRoaming";
 import { Priest } from "./world/Priest";
 import { Progression } from "./world/Progression";
 import { NO_EXPANSION, planExpansion, TerrainExpansion } from "./world/TerrainExpansion";
 import { buildingCount } from "../progression";
 import { Lyre } from "./world/Lyre";
 import { Priestess, type MusicSceneState } from "./world/Priestess";
+import { FrogPrince, PRINCE_ID } from "./world/FrogPrince";
 import { TrophyHall, type HallTrophy } from "./world/TrophyHall";
 import { setSceneEventSink, emitSceneEvent } from "./world/progressState";
 import type { SceneEventKind } from "../statsTypes";
-import { StarGirl } from "./world/StarGirl";
+import { StarGirl, STAR_GIRL_ID } from "./world/StarGirl";
 import { Timekeeper, TIMEKEEPER_ID } from "./world/Timekeeper";
-import { Cinematic } from "./world/Cinematic";
+import { TimeTraveler } from "./world/TimeTraveler";
+import { Cinematic, PRIORITY } from "./world/Cinematic";
 import type { GraveRecord } from "./world/graveRecords";
 import type { PomodoroSceneState } from "../pomodoro";
 import type { Announcement, PrDashboard } from "../prTypes";
@@ -64,7 +68,8 @@ const palette = { grass: 0x637b4c, wood: 0x684832 };
 /** Camera position relative to the village centre when the view is (re)centred; matches the opening shot. */
 /** Metres above the chapel's ground where the floating Pomodoro clock hangs. */
 const CLOCK_HEIGHT = 9.5;
-const HOME_OFFSET = new THREE.Vector3(17, 35.4, 25);
+/** Where "center view" (C) puts the camera: the original viewing direction, but down at tall-building height. */
+const CENTER_OFFSET = new THREE.Vector3(20, 13.5, 29.5);
 const gltfLoader = new GLTFLoader();
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const modelCache = new Map<string, Promise<GLTF>>();
@@ -93,7 +98,7 @@ const mat = (color: number, roughness = 1) => new THREE.MeshStandardMaterial({ c
 
 const AGENT_FIELDS = [
   "state", "permission", "toolName", "activity", "inputTokens", "outputTokens", "tokens", "reportedCostUsd",
-  "estimatedCostUsd", "model", "lastOutcome", "lastOutcomeAt", "name", "role", "branch", "location", "parentSessionId", "harness",
+  "estimatedCostUsd", "model", "lastOutcome", "lastOutcomeAt", "name", "role", "branch", "location", "villageId", "realmName", "foreign", "parentSessionId", "sessionTitle", "harness",
 ] as const;
 
 const STATIONS: Partial<Record<AgentActivity, string>> = {
@@ -125,6 +130,8 @@ export interface SceneHandle {
   setPrDashboard: (dashboard: PrDashboard | null) => void;
   /** Queues PR news for the choral star girl to announce. */
   announcePrs: (list: Announcement[]) => void;
+  /** Queues work-connector news for Father Aldric. */
+  announceWork: (text: string) => void;
   /** Brings the timekeeper to the square while a Pomodoro session runs; null sends him home. */
   setPomodoro: (state: PomodoroSceneState | null) => void;
   /** Where the point above the oracle priestess's head is on the canvas, in CSS pixels; null while she is away. */
@@ -136,6 +143,8 @@ export interface SceneHandle {
   /** The timekeeper rings the bell and says `text`; `tone` colours the sparks. */
   announcePomodoro: (text: string, tone: "focus" | "break" | "done" | "info") => void;
   triggerWildlife: (trigger: WildlifeTrigger) => boolean;
+  /** Disable hostile encounters and dismiss any current raid. */
+  setPeaceful: (on: boolean) => void;
   /** Jumps the village clock to day or night. */
   setPhase: (phase: Phase) => void;
   /** Flips between day and night and returns the new phase. */
@@ -212,6 +221,9 @@ interface Effect {
   update: (delta: number) => boolean;
   dispose: () => void;
 }
+
+const CLOSE_UP = { radius: [7, 9], height: [3.5, 5] } as { radius: [number, number]; height: [number, number] };
+const HOSTILE = new Set(["bear", "dragon", "wolf", "boar", "colossus"]);
 
 export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElement, callbacks: SceneCallbacks): SceneHandle {
   let starGirl: StarGirl | null = null;
@@ -319,6 +331,17 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       const actor = actors.get(id);
       return actor && !actor.disposed && actor.fade > 0.2 ? actor.object.position : null;
     },
+    battle: () => {
+      const hostiles: THREE.Vector3[] = [];
+      const defenders: THREE.Vector3[] = [];
+      if (!ecology?.threat) return { hostiles, defenders };
+      actors.forEach((actor) => {
+        if (actor.disposed || actor.fade < 0.5 || actor.mode === "dying") return;
+        if (actor.wildlife && HOSTILE.has(actor.wildlife) && actor.mode !== "exiting") hostiles.push(actor.object.position);
+        else if (actor.soldier && actor.fight) defenders.push(actor.object.position);
+      });
+      return { hostiles, defenders };
+    },
   });
   const cinematicPoint = new THREE.Vector3();
   const stopCinematic = (interrupted: boolean) => {
@@ -368,9 +391,14 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let lyre: Lyre | null = null;
   let musicState: MusicSceneState | null = null;
   let priestess: Priestess | null = null;
+  let priest: Priest | null = null;
+  const pendingWorkNews: string[] = [];
   let pendingLevel = 1;
   let pendingTrophies: HallTrophy[] = [];
-  setSceneEventSink((kind) => callbacks.onSceneEvent?.(kind));
+  setSceneEventSink((kind) => {
+    callbacks.onSceneEvent?.(kind);
+    spotlightEvent(kind);
+  });
   let shakeAmount = 0;
   const shakeOffset = new THREE.Vector3();
   let labelTick = 0;
@@ -468,7 +496,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     },
     get sleighActive() { return sleigh?.active ?? false; },
     get puddles() { return weather?.puddles ?? []; },
+    get sleepingResidents() { return [...sleepers.keys()]; },
     get raining() { return weather?.isRaining ?? false; },
+    get snowy() { return christmasOn; },
     get wetness() { return weather?.wetness ?? 0; },
     get phase() { return dayNight.phase; },
     get underAttack() { return Boolean(ecology?.threat); },
@@ -477,9 +507,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     onOutcome: (listener) => { outcomeListeners.push(listener); },
     onClick: (handler) => { clickHandlers.push(handler); },
     setClickable: (object, on) => { if (on) extraClickables.add(object); else extraClickables.delete(object); },
-    say: (actor, text, ms, maxChars) => { labels.say(actor.id, text, ms, maxChars); },
+    say: (actor, text, ms, maxChars) => { labels.sayForActor(actor, text, ms, maxChars); },
     duckMusic: (on) => { callbacks.onMusicDuck?.(on); },
   };
+
+  const timeTraveler = new TimeTraveler({
+    random,
+    say: (actor, line) => { updateLabels(actor); labels.say(actor.id, line, 4200); },
+    freeSpot: (target, actor) => loco.freeSpot(target, actor, 1.5),
+    route: (actor, target, onArrive) => loco.route(actor, target, { speed: "walk", onArrive }),
+  });
 
   function landmark(name: string): Vec2 | null {
     if (landmarkCache.has(name)) return landmarkCache.get(name) ?? null;
@@ -648,7 +685,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       });
     };
     reskinners.set(actor, applyModel);
-    applyModel(assetForAgent(agent));
+    applyModel(assetForAgent(actor, random));
     return actor;
   }
 
@@ -656,7 +693,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   function reskinActors() {
     actors.forEach((actor) => {
       if (actor.disposed || actor.kind === "pet") return;
-      const path = assetForAgent(actor);
+      const path = assetForAgent(actor, random);
       if (modelPaths.get(actor) !== path) reskinners.get(actor)?.(path);
     });
   }
@@ -715,7 +752,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   }
 
   function knockDown(actor: Actor) {
-    if (actor.mode === "dying" || actor.disposed || actor.kind === "agent") return;
+    if (actor.mode === "dying" || actor.disposed || actor.kind === "agent" || actor.immune) return;
     if (actor.soldier || actor.wildlife === "dog") return;
     loco.stop(actor);
     actor.mode = "dying";
@@ -734,7 +771,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   }
 
   function destinationsFor(actor: Actor): Vec2[] {
-    if ((actor.worldActor && actor.wildlife !== "santa") || actor.kind === "agent") {
+    if (actor.kind === "agent") {
+      const cell = agentRoamingDestination(nav, random, actor.object.position, actor.species.radius + 0.1);
+      return cell ? [cell] : [];
+    }
+    if (actor.worldActor && actor.wildlife !== "santa") {
       const maxRadius = Math.max(8, ...rimCache.map((point) => Math.hypot(point.x - center.x, point.z - center.z)));
       const filter = habitatFor(ctx, actor, maxRadius);
       const cell = nav.randomCell(random, actor.species.radius + 0.1, filter, 30);
@@ -748,9 +789,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     actor.nextDecisionAt = simTime + 2 + random() * 3;
     let target: Vec2 | undefined;
     const roll = random();
-    if (actor.home && roll < 0.24) {
+    if (actor.kind !== "agent" && actor.home && roll < 0.24) {
       target = actor.home;
-    } else if (roll < 0.5) {
+    } else if (actor.kind !== "agent" && roll < 0.5) {
       const company = [...actors.values()].filter((other) => other !== actor && other.kind !== "agent" && !other.airborne &&
         (!actor.worldActor || other.wildlife === actor.wildlife) && other.mode !== "dying");
       if (company.length) {
@@ -804,6 +845,18 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (actor.mode === "leaving") return activity;
     const stable = simTime - actor.activitySince;
     const wantsStation = Boolean(STATIONS[activity]);
+    if (actor.foreign) {
+      if (actor.apprentice && actor.parentActorId && !actor.moving) {
+        const parent = actors.get(actor.parentActorId);
+        if (parent && Math.hypot(parent.object.position.x - actor.object.position.x, parent.object.position.z - actor.object.position.z) > 3.6) {
+          const spot = loco.freeSpot({ x: parent.object.position.x - Math.sin(parent.yaw) * 1.6 + 1.1, z: parent.object.position.z - Math.cos(parent.yaw) * 1.6 }, actor, 2.5);
+          if (spot) loco.route(actor, spot, { speed: "walk" });
+        }
+      }
+      timeTraveler.update(actor, activity, simTime);
+      return activity;
+    }
+    timeTraveler.forget(actor);
     if (actor.apprentice && actor.parentActorId) {
       const parent = actors.get(actor.parentActorId);
       if (parent && !actor.moving) {
@@ -917,6 +970,17 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
 
   function beginDeparture(actor: Actor) {
     if (actor.mode === "leaving" || actor.mode === "dying" || actor.disposed) return;
+    if (actor.kind === "agent" && actor.foreign) {
+      actor.mode = "leaving";
+      actor.atStation = false;
+      actor.faceTarget = null;
+      timeTraveler.forget(actor);
+      loco.stop(actor);
+      const yaw = Math.atan2(camera.position.x - actor.object.position.x, camera.position.z - actor.object.position.z);
+      effects.push(timePortal(effectLayer, actor.object.position.clone(), yaw, actor.species.height, sparks, () => !actor.disposed && actor.mode !== "leaving"));
+      removeActor(actor, { fade: 1.15 });
+      return;
+    }
     if (actor.apprentice) {
       sparks.burst(actor.object.position.clone().setY(actor.object.position.y + 1), 18, { spread: 2.4, life: 0.8, size: 0.13, color: 0xff9fd0 });
       removeActor(actor, { fade: 0.8 });
@@ -937,11 +1001,12 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   }
 
   function cancelDeparture(actor: Actor) {
-    if (actor.mode !== "leaving" || actor.apprentice) return;
+    if (actor.mode !== "leaving" || (actor.apprentice && !actor.foreign)) return;
     actor.mode = "roaming";
     actor.leaveDeadline = undefined;
     actor.fadeTarget = 1;
     actor.fadeRate = 3;
+    actor.tilt.scale.set(1, 1, 1);
     actor.onFaded = undefined;
     loco.stop(actor);
   }
@@ -1021,9 +1086,13 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         if (existing.mode === "leaving" && !sleepers.has(existing.id)) cancelDeparture(existing);
         const previousCost = existing.reportedCostUsd ?? existing.estimatedCostUsd ?? 0;
         const previousOutcome = existing.lastOutcomeAt;
+        const previousState = existing.state;
         const target = existing as unknown as Record<string, unknown>;
         AGENT_FIELDS.forEach((field) => { target[field] = agent[field]; });
+        const path = assetForAgent(existing, random);
+        if (modelPaths.get(existing) !== path) reskinners.get(existing)?.(path);
         if (existing.kind === "agent") {
+          if (agent.state === "attention" && previousState !== "attention") cinematic.follow(existing.id, 9, PRIORITY.significant, CLOSE_UP);
           const nextCost = agent.reportedCostUsd ?? agent.estimatedCostUsd ?? 0;
           if (showTransientEffects && nextCost - previousCost > 0.00005 && previousCost >= 0) {
             labels.popup(existing.id, `+${formatCost(nextCost - previousCost)}`, "cost");
@@ -1031,6 +1100,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
           if (agent.lastOutcomeAt && agent.lastOutcomeAt !== previousOutcome) {
             const position = { x: existing.object.position.x, z: existing.object.position.z };
             const failed = agent.lastOutcome === "failure";
+            if (failed) cinematic.follow(existing.id, 7, PRIORITY.significant, CLOSE_UP);
             outcomeListeners.forEach((listener) => listener(failed ? "failure" : "success", position, agent));
             if (showTransientEffects) {
               const at = existing.object.position.clone().setY(existing.object.position.y + 1.2);
@@ -1078,7 +1148,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       spec = {
         kind: actor.apprentice ? "apprentice" : "agent",
         title: actor.name,
-        subtitle: `${actor.harness && actor.harness !== "opencode" ? `[${HARNESS_BADGES[actor.harness]}] ` : ""}${actor.apprentice ? "Apprentice" : actor.role}`,
+        subtitle: `${actor.harness && actor.harness !== "opencode" ? `[${HARNESS_BADGES[actor.harness]}] ` : ""}${actor.apprentice ? "Apprentice" : actor.role}${actor.realmName ? ` · ${actor.realmName}` : ""}`,
+        session: actor.sessionTitle,
         chip: ACTIVITY_LABEL[activity],
         chipTone: TONE[activity],
         selected,
@@ -1105,6 +1176,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (actor.disposed) return;
     if (actor.fade !== actor.fadeTarget) {
       actor.fade = actor.fade < actor.fadeTarget ? Math.min(actor.fadeTarget, actor.fade + delta * actor.fadeRate) : Math.max(actor.fadeTarget, actor.fade - delta * actor.fadeRate);
+      if (actor.foreign && actor.mode === "leaving" && actor.fadeTarget === 0) {
+        const squeeze = 0.18 + 0.82 * actor.fade;
+        actor.tilt.scale.set(squeeze, 0.55 + 0.45 * actor.fade, squeeze);
+      }
       if (actor.body) setModelOpacity(actor.body, actor.fade);
       if (actor.fade === actor.fadeTarget && actor.fadeTarget === 0) {
         const done = actor.onFaded;
@@ -1240,7 +1315,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       if (actor.disposed) return;
       if (refresh) updateLabels(actor);
       const lift = actor.kind === "agent" ? actor.species.height + 1.05 : actor.wildlife === "dragon" ? actor.species.height + 1.2 : actor.species.height + 0.35;
-      labels.position(actor.id, new THREE.Vector3(actor.object.position.x, actor.object.position.y + lift, actor.object.position.z));
+      labels.position(actor.id, new THREE.Vector3(actor.object.position.x, actor.object.position.y + lift + (actor.labelLift ?? 0), actor.object.position.z));
     });
   }
 
@@ -1273,8 +1348,17 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (!canGreet(actor)) return;
     beginGreeting(actor, "wave", simTime, camera.position, loco);
     updateLabels(actor);
-    const line = callbacks.getChatter?.(actor, "chat");
+    const line = actor.kind === "agent" && actor.foreign ? timeTraveler.line(actor) : callbacks.getChatter?.(actor, "chat");
     if (line) labels.say(actor.id, line);
+  }
+
+  /** Turns the cinematic camera to the creature behind a significant village event. */
+  function spotlightEvent(kind: SceneEventKind) {
+    if (!cinematic.active) return;
+    if (kind === "dragon-slain") {
+      const dragon = [...actors.values()].find((actor) => actor.wildlife === "dragon" && !actor.disposed);
+      if (dragon) cinematic.follow(dragon.id, 9, PRIORITY.significant, { radius: [16, 20], height: [8, 11] });
+    } else if (kind === "frog-prince") cinematic.follow(PRINCE_ID, 10, PRIORITY.significant, CLOSE_UP);
   }
 
   /** Clicking Santa: a twirl, a hearty laugh and a shower of gifts. */
@@ -1445,7 +1529,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     ctx.addUpdater(new Graveyard(ctx, loadModel, (record) => callbacks.onGraveClick?.(record)));
     ctx.addUpdater(new Rainbow(ctx));
     ctx.addUpdater(new Campfire(ctx));
-    ctx.addUpdater(new Priest(ctx));
+    priest = new Priest(ctx);
+    pendingWorkNews.splice(0).forEach((line) => priest!.announce(line));
+    ctx.addUpdater(priest);
     terrain = new TerrainExpansion(nav, plan, () => { rimCache = nav.rimCells(0.4); });
     progression = new Progression(ctx, { root: villageRoot, terrain });
     ctx.addUpdater(progression);
@@ -1460,7 +1546,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     priestess = new Priestess(ctx, () => lyreSpot, () => callbacks.onPriestessClick?.(), () => landmark("chapel"));
     priestess.setMusic(musicState);
     ctx.addUpdater(priestess);
-    starGirl = new StarGirl(ctx, () => callbacks.onStarGirlClick?.());
+    ctx.addUpdater(new FrogPrince(ctx));
+    starGirl = new StarGirl(ctx, () => callbacks.onStarGirlClick?.(), () => cinematic.follow(STAR_GIRL_ID, 9, PRIORITY.announcement, CLOSE_UP));
     starGirl.setDashboard(prDashboard);
     ctx.addUpdater(starGirl);
     timekeeper = new Timekeeper(ctx);
@@ -1594,6 +1681,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       syncAgents(agents, !document.hidden);
     },
     triggerWildlife: (trigger) => (ready ? ecology.trigger(trigger) : false),
+    setPeaceful: (on) => { if (ready) ecology.setPeaceful(on); },
     setPhase: (phase) => {
       if (dayNight.set(phase)) applyPhase(phase);
     },
@@ -1621,7 +1709,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         fromTarget: controls.target.clone(),
         toTarget,
         fromPosition: camera.position.clone().sub(shakeOffset),
-        toPosition: toTarget.clone().add(HOME_OFFSET),
+        toPosition: toTarget.clone().add(CENTER_OFFSET),
       };
     },
     focusDebug: (id, distance = 5, azimuth = 0.6, height?: number) => {
@@ -1674,13 +1762,17 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     setMusic: (state) => { musicState = state; lyre?.setPlaying(Boolean(state?.playing)); priestess?.setMusic(state); },
     setPrDashboard: (dashboard) => { prDashboard = dashboard; starGirl?.setDashboard(dashboard); },
     announcePrs: (list) => { starGirl?.announce(list); },
+    announceWork: (text) => {
+      if (priest) priest.announce(text);
+      else { pendingWorkNews.push(text); if (pendingWorkNews.length > 8) pendingWorkNews.shift(); }
+    },
     setPomodoro: (state) => {
       pendingPomodoro = state;
       timekeeper?.setActive(state !== null);
     },
     announcePomodoro: (text, tone) => {
       timekeeper?.announce(text, tone);
-      if (cinematic.active) cinematic.follow(TIMEKEEPER_ID, 9);
+      cinematic.follow(TIMEKEEPER_ID, 9, PRIORITY.announcement, CLOSE_UP);
     },
     priestessScreen: () => {
       if (!ready || !priestess?.headAt(cinematicPoint)) return null;

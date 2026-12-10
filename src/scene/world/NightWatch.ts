@@ -96,9 +96,11 @@ export class NightWatch implements GuardPool {
 
   private handleClick(actor: Actor | null): boolean {
     if (!this.active || !actor || actor.disposed || actor.mode !== "roaming" || !this.guards.includes(actor)) return false;
-    const residents = [...this.ctx.actors.values()].filter((other) =>
+    const residentIds = new Set([...this.ctx.actors.values()].filter((other) =>
       !other.disposed && other.mode !== "dying" && !other.soldier && !other.ambient && (other.kind === "villager" || other.kind === "agent"),
-    ).length;
+    ).map((other) => other.id));
+    this.ctx.sleepingResidents.forEach((id) => residentIds.add(id));
+    const residents = residentIds.size;
     const threats = new Set(["bear", "dragon", "wolf", "boar", "colossus"]);
     const animals = [...this.ctx.actors.values()].filter((other) =>
       !other.disposed && !other.airborne && other.wildlife && !threats.has(other.wildlife),
@@ -110,6 +112,9 @@ export class NightWatch implements GuardPool {
       currentThreat: this.currentThreat,
       recentAttacks: this.recentAttacks,
       underAttack: this.ctx.underAttack,
+      raining: this.ctx.raining,
+      snowy: this.ctx.snowy,
+      wetness: this.ctx.wetness,
       residents,
       animals,
       guards: this.count,

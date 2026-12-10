@@ -3,7 +3,8 @@ dist/
 .DS_Store
 *.tsbuildinfo
 /opencode.json
-.env
+.env*
+*.env
 /src-tauri/target/
 /src-tauri/gen/
 /src-tauri/resources/

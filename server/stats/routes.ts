@@ -2,7 +2,7 @@ import type { Express } from "express";
 import type { EarnedTrophy } from "../../src/trophies.js";
 import type { LevelUp, StatsService } from "./service.js";
 
-const SCENE_KINDS = new Set(["raid-repelled", "dragon-slain", "santa", "grave"]);
+const SCENE_KINDS = new Set(["raid-repelled", "dragon-slain", "santa", "grave", "frog-prince"]);
 
 export function registerStatsRoutes(app: Pick<Express, "get" | "post">, stats: StatsService) {
   app.get("/api/stats", (_req, res) => {

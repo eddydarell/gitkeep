@@ -1,4 +1,5 @@
 import type { Announcement, DeploymentEnvironment, PrDashboard, PrDeployment, PrItem } from "./prTypes";
+import { prSeenKey, type SeenPrs } from "./prSeen";
 
 export type PrTab = "needs" | "mine" | "conflicts" | "comments" | "closed";
 
@@ -16,13 +17,12 @@ export const MAX_QUEUE = 8;
 
 const byRecent = (a: PrItem, b: PrItem) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
 
-/** The PRs shown under a tab; "Needs you" also carries review requests, without duplicates. */
-export function tabItems(dashboard: PrDashboard | null, tab: PrTab): PrItem[] {
+function tabItemsByRecency(dashboard: PrDashboard | null, tab: PrTab): PrItem[] {
   if (!dashboard) return [];
   switch (tab) {
     case "needs": {
       const seen = new Set<string>();
-      return [...dashboard.reviewRequests, ...dashboard.needsAttention].filter((item) => {
+      return [...dashboard.reviewRequests, ...dashboard.needsAttention, ...(dashboard.mentioned ?? [])].filter((item) => {
         if (seen.has(item.id)) return false;
         seen.add(item.id);
         return true;
@@ -38,14 +38,14 @@ export function tabItems(dashboard: PrDashboard | null, tab: PrTab): PrItem[] {
   }
 }
 
-export function tabCounts(dashboard: PrDashboard | null): Record<PrTab, number> {
-  return {
-    needs: tabItems(dashboard, "needs").length,
-    mine: tabItems(dashboard, "mine").length,
-    conflicts: tabItems(dashboard, "conflicts").length,
-    comments: tabItems(dashboard, "comments").length,
-    closed: tabItems(dashboard, "closed").length,
-  };
+/** The PRs shown under a tab; "Needs you" also carries review requests, without duplicates. */
+export function tabItems(dashboard: PrDashboard | null, tab: PrTab, seenPrs: SeenPrs = {}): PrItem[] {
+  return tabItemsByRecency(dashboard, tab).sort((a, b) => Number(Boolean(seenPrs[prSeenKey(a)])) - Number(Boolean(seenPrs[prSeenKey(b)])));
+}
+
+export function tabCounts(dashboard: PrDashboard | null, seen: SeenPrs = {}): Record<PrTab, number> {
+  const count = (tab: PrTab) => tabItems(dashboard, tab).filter((item) => !seen[prSeenKey(item)]).length;
+  return { needs: count("needs"), mine: count("mine"), conflicts: count("conflicts"), comments: count("comments"), closed: count("closed") };
 }
 
 /** Deployment logs may be off-site, but must never become executable or relative links. */

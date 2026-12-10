@@ -168,6 +168,9 @@ code { font-family: var(--font-mono); }
 .agent-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .agent-copy strong { font-size: 13px; }
 .agent-copy small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-copy small.agent-session { color: var(--text); font-style: italic; opacity: 0.9; }
+.agent-row:hover .agent-session[data-overflow="true"], .agent-row:focus-visible .agent-session[data-overflow="true"] { animation: agent-session-scroll var(--scroll-time, 6s) linear 0.3s infinite alternate; }
+@keyframes agent-session-scroll { from { text-indent: 0; } to { text-indent: calc(-1 * var(--shift, 0px)); } }
 .agent-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex-shrink: 0; }
 .agent-meta small { font: 11px var(--font-mono); color: var(--muted); }
 .activity-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
@@ -320,6 +323,10 @@ code { font-family: var(--font-mono); }
 .scene-label-agent, .scene-label-apprentice { padding: 5px 10px 6px; border-radius: 12px; background: rgba(13, 17, 14, 0.82); border: 1.5px solid var(--accent); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); backdrop-filter: blur(6px); }
 .scene-label-apprentice { border-color: #ff9fd0; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 14px rgba(255, 159, 208, 0.4); padding: 3px 8px 4px; }
 .scene-label-agent.selected, .scene-label-apprentice.selected { background: rgba(32, 26, 12, 0.92); transform-origin: 50% 100%; box-shadow: 0 0 0 2px #fff3, 0 4px 22px rgba(0, 0, 0, 0.5), 0 0 22px var(--accent); }
+.scene-label-session { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 500 10px var(--font-body); color: rgba(255, 243, 214, 0.9); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+.scene-label-session.scrolling { animation: session-scroll var(--scroll-time, 8s) linear 1.2s infinite alternate; }
+@keyframes session-scroll { from { text-indent: 0; } to { text-indent: calc(-1 * var(--shift, 0px)); } }
+.scene-label-session[hidden] { display: none; }
 .scene-label-chip { font: 700 9.5px var(--font-body); letter-spacing: 0.03em; padding: 1px 7px; border-radius: 999px; color: #1b1810; background: #e0cf94; white-space: nowrap; }
 .scene-label-chip[data-tone="thinking"] { background: #e3c46d; } .scene-label-chip[data-tone="working"] { background: #9fd08a; }
 .scene-label-chip[data-tone="attention"] { background: #ff8f73; } .scene-label-chip[data-tone="skill"] { background: #c69aff; }
@@ -463,7 +470,8 @@ code { font-family: var(--font-mono); }
 
 /* ---------- time of day and season toggles ---------- */
 .toggle-button { gap: 6px; }
-.toggle-button.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
+.toggle-button.on, .universal-toggle.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
+.universal-toggle { flex-shrink: 0; padding: 5px 9px; }
 .phase-night { color: #9db4ff; }
 
 /* In-game clock */

@@ -3,6 +3,21 @@ import type { DeploymentEnvironment } from "./model.js";
 export type EnvironmentMappings = Record<string, Partial<Record<DeploymentEnvironment, string>>>;
 const STAGES = new Set(["dev", "qa", "prd"]);
 
+/** Suggestions are advisory and must be confirmed before being used. */
+export function suggestEnvironments(names: string[]): Partial<Record<DeploymentEnvironment, string>> {
+  const patterns: Record<DeploymentEnvironment, RegExp> = {
+    dev: /(^|[^a-z0-9])(dev|development)([^a-z0-9]|$)/i,
+    qa: /(^|[^a-z0-9])(qa|test|testing|stage|staging)([^a-z0-9]|$)/i,
+    prd: /(^|[^a-z0-9])(prd|prod|production)([^a-z0-9]|$)/i,
+  };
+  const result: Partial<Record<DeploymentEnvironment, string>> = {};
+  for (const stage of ["dev", "qa", "prd"] as const) {
+    const matches = names.filter((name) => patterns[stage].test(name));
+    if (matches.length === 1) result[stage] = matches[0];
+  }
+  return result;
+}
+
 /** Optional repository-specific GitHub environment names, never workflow-job aliases. */
 export function parseEnvironmentMappings(value?: string): EnvironmentMappings {
   if (!value?.trim()) return {};

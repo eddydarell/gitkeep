@@ -24,7 +24,11 @@ import { QuestBoard } from "./components/QuestBoard";
 import { PrPanel } from "./components/PrPanel";
 import { usePrDashboard } from "./usePrDashboard";
 import { useSignals } from "./useSignals";
-import { WorkBoard } from "./components/WorkBoard";
+import { WorkBoard, Connector } from "./components/WorkBoard";
+import { ConnectorGuide } from "./components/ConnectorGuide";
+import { SettingsWindow } from "./components/SettingsWindow";
+import { PomodoroSettings } from "./components/PomodoroSettings";
+import { AudioTab } from "./components/PomodoroTabs";
 import { actionableSignals } from "./signalTypes";
 import { HudPanel } from "./components/HudPanel";
 import { PomodoroLauncher } from "./components/PomodoroLauncher";
@@ -46,11 +50,13 @@ import { CostPanel } from "./components/CostPanel";
 import { useQuality } from "./useQuality";
 import { QUALITY_LABELS, type QualityProfile } from "./quality";
 import { villageAudio } from "./scene/VillageAudio";
+import { useAttentionAlerts } from "./useAttentionAlerts";
 import { visibleInVillage, agentActivity } from "./scene/Behavior";
 import { ACTIVITY_LABEL } from "./scene/agents/poses";
 import { formatDelta, formatTokens, formatUsd, rollup, shortModel, totalTokens } from "./format";
 import { DEMO_FACTS, SANTA_LINES, chatterLines, pickLine, type ChatterInput } from "./chatter";
 import type { Agent, AgentActivity, ChronicleEntry, RepoFacts, Snapshot, UsageSummary, Village } from "./types";
+import { realmName, universalAgents } from "./universal";
 
 const DEMO_VILLAGE: Village = {
   id: "demo-village",
@@ -112,6 +118,9 @@ const readVolume = (key: string, fallback: number) => {
 const CHRISTMAS_KEY = "gitkeep-christmas";
 const VILLAGE_MUSIC_KEY = "gitkeep-village-music";
 const WEATHER_KEY = "gitkeep-weather";
+const REALM_KEY = "gitkeep-realm";
+const SPEED_KEY = "gitkeep-playback-speed";
+const PLAYBACK_SPEEDS = [0.5, 1, 2, 4];
 const WEATHER_ORDER: WeatherMode[] = ["clear", "rain", "auto"];
 const WEATHER_LABEL: Record<WeatherMode, string> = { clear: "Clear", rain: "Rain", auto: "Showers" };
 const THREAT_BANNER: Record<ThreatKind, string> = {
@@ -140,6 +149,20 @@ const ACTIVITY_ICONS: Record<AgentActivity, LucideIcon> = {
 
 interface PanelState { agents: boolean; chronicle: boolean; dock: boolean; hidden: boolean }
 const DEFAULT_PANELS: PanelState = { agents: true, chronicle: true, dock: true, hidden: false };
+
+/** A session title that is ellipsized when too long and scrolls sideways while its row is hovered or focused. */
+function SessionTitle({ text }: { text: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const overflow = el.scrollWidth - el.clientWidth;
+    el.style.setProperty("--shift", `${Math.max(0, overflow + 4)}px`);
+    el.style.setProperty("--scroll-time", `${Math.max(3, (overflow + 4) / 25 + 2).toFixed(1)}s`);
+    el.dataset.overflow = overflow > 1 ? "true" : "false";
+  };
+  return <small ref={ref} className="agent-session" title={text} onMouseEnter={measure} onFocus={measure}>{text}</small>;
+}
 
 function loadPanels(): PanelState {
   try {
@@ -187,7 +210,8 @@ function App() {
   const [demoApprentice, setDemoApprentice] = useState(false);
   const [demoChronicle, setDemoChronicle] = useState(DEMO_CHRONICLE);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeVillageId, setActiveVillageId] = useState<string | null>(null);
+  const [activeVillageId, setActiveVillageId] = useState<string | null>(() => (typeof window === "undefined" ? null : window.localStorage.getItem(REALM_KEY)));
+  const [changingUniversal, setChangingUniversal] = useState(false);
   const [mode, setMode] = useState<"overview" | "follow">("overview");
   const [showSetup, setShowSetup] = useState(false);
   const [showAttributions, setShowAttributions] = useState(false);
@@ -199,7 +223,10 @@ function App() {
   const [progress, setProgress] = useState(0);
   const [sceneReady, setSceneReady] = useState(false);
   const [error, setError] = useState("");
-  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [playbackSpeed, setPlaybackSpeed] = useState(() => {
+    const saved = typeof window === "undefined" ? 1 : Number(window.localStorage.getItem(SPEED_KEY));
+    return PLAYBACK_SPEEDS.includes(saved) ? saved : 1;
+  });
   const [showQuestBoard, setShowQuestBoard] = useState(false);
   const [showTrophies, setShowTrophies] = useState(false);
   const [showPomodoro, setShowPomodoro] = useState(false);
@@ -253,6 +280,7 @@ function App() {
     const saved = typeof window !== "undefined" ? window.localStorage.getItem(WEATHER_KEY) : null;
     return saved === "rain" || saved === "auto" ? saved : "clear";
   });
+  const [peaceful, setPeaceful] = useState(() => typeof window !== "undefined" && window.localStorage.getItem("gitkeep-peaceful") === "on");
   const [raining, setRaining] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [musicVolume, setMusicVolume] = useState(() => readVolume("gitkeep-music-volume", 0.7));
@@ -310,6 +338,7 @@ function App() {
         setSnapshot((current) => current ? { ...current, chronicle: [update.entry!, ...current.chronicle].slice(0, 500) } : current);
       }
       if (update.type === "reconnected") void loadSnapshot();
+      if (update.type === "pr.seen") window.dispatchEvent(new CustomEvent("gitkeep-pr-seen", { detail: (update as { payload?: unknown }).payload }));
       prEventRef.current(update);
       signalEventRef.current(update as { type?: string; payload?: unknown });
       handleStatsMessage(update as unknown as StatsMessage);
@@ -328,17 +357,19 @@ function App() {
   const selectedVillageRef = useRef(selectedVillage);
   selectedVillageRef.current = selectedVillage;
   const isDemoVillage = modeIsDemo || selectedVillage.demo === true;
+  const universalMode = snapshot?.universalMode === true;
   const prs = usePrDashboard({ demo: isDemoVillage, onAnnounce: (list) => sceneRef.current?.announcePrs(list) });
   prEventRef.current = prs.handleEvent;
-  const signals = useSignals({ demo: isDemoVillage });
+  const signals = useSignals({ demo: isDemoVillage, onAnnounce: (text) => sceneRef.current?.announceWork(text) });
   signalEventRef.current = signals.handleEvent;
   const workCount = useMemo(() => actionableSignals(signals.board.signals).length, [signals.board.signals]);
-  const { markSeen: markPrsSeen } = prs;
+  const workHasIssues = signals.board.problems.length > 0 || signals.board.connectors.some((connector) => connector.enabled && !["connected", "connecting"].includes(connector.state));
   useEffect(() => { sceneRef.current?.setPrDashboard(prs.dashboard); }, [prs.dashboard]);
-  useEffect(() => { if (showPrs) markPrsSeen(); }, [showPrs, markPrsSeen, prs.unseen]);
   const agents = useMemo(() => {
-    if (modeIsDemo || selectedVillage.demo) return [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])].filter(visibleInVillage);
-    const monitored = (snapshot?.agents ?? []).filter((agent) => visibleInVillage(agent) && (agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path)));
+    if (!universalMode && (modeIsDemo || selectedVillage.demo)) return [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])].filter(visibleInVillage);
+    const monitored = universalMode
+      ? universalAgents(snapshot?.agents ?? [], villages, selectedVillage.id)
+      : (snapshot?.agents ?? []).filter((agent) => visibleInVillage(agent) && (agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path)));
     const residents = DEMO_AGENTS.filter((agent) => agent.kind === "villager").map((agent) => ({
       ...agent,
       id: `${selectedVillage.id}-${agent.id}`,
@@ -346,15 +377,16 @@ function App() {
       villageId: selectedVillage.id,
     }));
     return [...monitored, ...residents];
-  }, [demoAgents, demoApprentice, modeIsDemo, selectedVillage, snapshot?.agents]);
+  }, [demoAgents, demoApprentice, modeIsDemo, selectedVillage, snapshot?.agents, universalMode, villages]);
   const chronicle = useMemo(() => {
+    if (universalMode) return snapshot?.chronicle ?? [];
     if (modeIsDemo || selectedVillage.demo) return demoChronicle;
     return (snapshot?.chronicle ?? []).filter((entry) => entry.villageId === selectedVillage.id);
-  }, [demoChronicle, modeIsDemo, selectedVillage, snapshot?.chronicle]);
+  }, [demoChronicle, modeIsDemo, selectedVillage, snapshot?.chronicle, universalMode]);
   const party = useMemo(() => agents.filter((agent) => agent.kind === "agent"), [agents]);
   const pomodoroPrefsRef = useRef<{ notifications: boolean } | null>(null);
   const pomodoro = usePomodoro({
-    agents: isDemoVillage ? [] : party,
+    agents: isDemoVillage && !universalMode ? [] : party,
     realm: { id: selectedVillage.id, name: selectedVillage.name },
     onAnnounce: (announcement: Announcement, phase: PomodoroPhase | "done") => {
       sceneRef.current?.announcePomodoro(announcement.text, announcement.tone);
@@ -377,6 +409,8 @@ function App() {
     playing: Boolean(pomodoroRun && isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks)),
     volume: pomodoro.prefs.musicVolume,
   });
+  const focusMusicPlaying = pomodoro.prefs.musicOn && Boolean(pomodoroRun && isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks));
+  useEffect(() => { villageAudio.setFocusMusic(focusMusicPlaying); }, [focusMusicPlaying]);
   usePomodoroSpotify({
     enabled: pomodoro.prefs.musicOn,
     source: pomodoro.prefs.musicSource,
@@ -388,18 +422,19 @@ function App() {
   const selectedAgent = agents.find((agent) => agent.id === selectedId);
   const costs = useMemo(() => rollup(agents), [agents]);
   const usage: UsageSummary | undefined = useMemo(() => {
-    if (!(modeIsDemo || selectedVillage.demo)) return snapshot?.usage;
+    if (universalMode || !(modeIsDemo || selectedVillage.demo)) return snapshot?.usage;
     return {
       today: { tokens: costs.tokens, reportedUsd: costs.reportedUsd, estimatedUsd: costs.estimatedUsd },
       allTime: { tokens: costs.tokens, reportedUsd: costs.reportedUsd, estimatedUsd: costs.estimatedUsd },
       unpricedModels: [],
     };
-  }, [costs, modeIsDemo, selectedVillage.demo, snapshot?.usage]);
+  }, [costs, modeIsDemo, selectedVillage.demo, snapshot?.usage, universalMode]);
   const globalAttention = (snapshot?.agents ?? []).filter((agent) => agent.state === "attention");
+  useAttentionAlerts(modeIsDemo ? [] : snapshot?.agents ?? [], () => villageAudio.playSfx("bell"));
   const latestFailure = chronicle.findIndex((entry) => /execution failed|tool failed/i.test(entry.summary));
   const latestSuccess = chronicle.findIndex((entry) => /execution succeeded|tool success/i.test(entry.summary));
-  const underAttack = worldThreat !== null || (latestFailure >= 0 && (latestSuccess < 0 || latestFailure < latestSuccess));
-  const canTriggerEncounters = Boolean(selectedVillage.demo) || party.length === 0;
+  const underAttack = !peaceful && (worldThreat !== null || (latestFailure >= 0 && (latestSuccess < 0 || latestFailure < latestSuccess)));
+  const canTriggerEncounters = Boolean(selectedVillage.demo) || (universalMode ? party.every((agent) => agent.villageId !== selectedVillage.id) : party.length === 0);
   const attentionCount = agents.filter((agent) => agent.state === "attention").length;
   const workingCount = party.filter((agent) => agent.state === "working").length;
 
@@ -428,7 +463,7 @@ function App() {
   }, [selectedVillage.demo, selectedVillage.id]);
 
   useEffect(() => {
-    if (!selectedVillage.demo) return;
+    if (!selectedVillage.demo || universalMode) return;
     let tick = 0;
     const timer = window.setInterval(() => {
       const step = DEMO_STEPS[tick % DEMO_STEPS.length];
@@ -470,7 +505,7 @@ function App() {
       setDemoChronicle((current) => [event, ...current].slice(0, 250));
     }, 4800);
     return () => window.clearInterval(timer);
-  }, [modeIsDemo, selectedVillage.demo]);
+  }, [modeIsDemo, selectedVillage.demo, universalMode]);
 
   useEffect(() => {
     if (!canvasRef.current || !labelsRef.current) return;
@@ -542,7 +577,14 @@ function App() {
   useEffect(() => {
     sceneRef.current?.update(agents, selectedId, mode, underAttack);
   }, [agents, selectedId, mode, underAttack]);
-  useEffect(() => { sceneRef.current?.setPlaybackSpeed(playbackSpeed); }, [playbackSpeed]);
+  useEffect(() => {
+    sceneRef.current?.setPeaceful(peaceful);
+    window.localStorage.setItem("gitkeep-peaceful", peaceful ? "on" : "off");
+  }, [peaceful, sceneReady]);
+  useEffect(() => {
+    sceneRef.current?.setPlaybackSpeed(playbackSpeed);
+    window.localStorage.setItem(SPEED_KEY, String(playbackSpeed));
+  }, [playbackSpeed]);
   useEffect(() => { sceneRef.current?.setQuality(quality.profile, quality.power); }, [quality.profile, quality.power]);
   const lyrics = useLyrics(spotify.playback?.item ?? null, spotify.playing);
   useEffect(() => {
@@ -582,6 +624,7 @@ function App() {
     window.localStorage.setItem("gitkeep-theme", theme);
   }, [theme]);
   useEffect(() => { window.localStorage.setItem(PANEL_KEY, JSON.stringify(panels)); }, [panels]);
+  useEffect(() => { if (activeVillageId) window.localStorage.setItem(REALM_KEY, activeVillageId); }, [activeVillageId]);
   useEffect(() => {
     if (!sceneReady) return;
     const tick = () => {
@@ -602,10 +645,10 @@ function App() {
     if (!latest || latest.id === lastSoundEvent.current) return;
     lastSoundEvent.current = latest.id;
     if (latest.state === "attention") villageAudio.play("permission");
-    else if (latest.summary.includes("execution failed")) villageAudio.play("attack");
+    else if (latest.summary.includes("execution failed") && !peaceful) villageAudio.play("attack");
     else if (latest.summary.includes("execution succeeded")) villageAudio.play("complete");
     else if (latest.state === "working") villageAudio.play("spawn");
-  }, [chronicle]);
+  }, [chronicle, peaceful]);
 
   const toggleDayNight = useCallback(() => {
     const next = sceneRef.current?.togglePhase();
@@ -690,7 +733,7 @@ function App() {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || showSetup) return;
       if (event.key === "h" || event.key === "H") togglePanel("hidden");
       else if (event.key === "Escape") { exitCinematic(); setShowPrs(false); setSelectedId(null); setShowEncounters(false); setShowBallad(false); setMode("overview"); }
       else if (event.key === "o" || event.key === "O") setMode("overview");
@@ -710,7 +753,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [party, selectedId, togglePanel, toggleDayNight, toggleChristmas, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
+  }, [party, selectedId, showSetup, togglePanel, toggleDayNight, toggleChristmas, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
 
   const connectOpenCode = async () => {
     const response = await fetch(`${API}/opencode/start`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}" });
@@ -730,6 +773,7 @@ function App() {
   toggleAudioRef.current = toggleAudio;
 
   const encounterBlock = (item: (typeof ENCOUNTERS)[number]): string | null => {
+    if (peaceful && item.hostile) return "Peaceful mode is on";
     if (item.festive) return christmas ? null : "Turn on Christmas first";
     if (item.night) {
       if (phase !== "night") return "Wolves only come out at night";
@@ -799,15 +843,33 @@ function App() {
     }
   };
 
+  const toggleUniversal = async () => {
+    setChangingUniversal(true);
+    try {
+      const response = await fetch(`${API}/universal-mode`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
+        body: JSON.stringify({ enabled: !universalMode }),
+      });
+      if (!response.ok) throw new Error("Could not change Universal mode");
+      await loadSnapshot();
+      setSelectedId(null);
+      setMode("overview");
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "Could not change Universal mode");
+    } finally {
+      setChangingUniversal(false);
+    }
+  };
+
   const filteredChronicle = chronicle.filter((entry) =>
     (eventFilter === "all" || (eventFilter === "working" ? entry.state === "working" || entry.state === "thinking" : entry.state === eventFilter)) &&
-    `${entry.agentName} ${entry.state} ${entry.toolName ?? ""} ${entry.summary}`.toLowerCase().includes(search.toLowerCase()),
+    `${entry.agentName} ${entry.state} ${entry.toolName ?? ""} ${entry.summary} ${universalMode ? realmName(villages, entry.villageId) : ""}`.toLowerCase().includes(search.toLowerCase()),
   );
   const follow = (agent: Agent) => { setSelectedId(agent.id); setMode("follow"); };
   const children = (agent: Agent) => party.filter((other) => other.parentSessionId === agent.sessionId);
   const roots = party.filter((agent) => !agent.parentSessionId || !party.some((other) => other.sessionId === agent.parentSessionId));
   const hidden = panels.hidden;
-  const villageState = attentionCount ? "Needs attention" : worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : raining ? "Thunderstorm" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
+  const villageState = attentionCount ? "Needs attention" : !peaceful && worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : raining ? "Thunderstorm" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
   const selectedKids = selectedAgent ? children(selectedAgent) : [];
   const selectedRollup = selectedAgent ? rollup([selectedAgent, ...selectedKids]) : null;
   const selectedChronicle = selectedAgent ? chronicle.filter((entry) => entry.sessionId === selectedAgent.sessionId).slice(0, 6) : [];
@@ -826,7 +888,8 @@ function App() {
           <span className="agent-swatch" style={{ background: agent.color }} />
           <span className="agent-copy">
             <strong>{agent.name}</strong>
-            <small>{nested ? "Apprentice" : agent.role}{agent.model ? ` · ${shortModel(agent.model)}` : ""}</small>
+            {agent.sessionTitle && <SessionTitle text={agent.sessionTitle} />}
+            <small>{nested ? "Apprentice" : agent.role}{agent.model ? ` · ${shortModel(agent.model)}` : ""}{universalMode ? ` · ${agent.realmName ?? "Unknown realm"}` : ""}</small>
           </span>
           <span className="agent-meta">{renderActivity(agent)}{cost !== undefined && <small>{formatUsd(cost)}</small>}</span>
         </button>
@@ -855,13 +918,14 @@ function App() {
               <ChevronDown size={13} />
             </div>
           </div>
+          <button className={`subtle-button universal-toggle ${universalMode ? "on" : ""}`} aria-pressed={universalMode} disabled={changingUniversal} onClick={() => void toggleUniversal()} title="Show agents and activity from all realms">Universal</button>
           <span className="repo-meta"><GitBranch size={12} /><span className="repo-branch" title={selectedVillage.branch}>{selectedVillage.branch}</span>{selectedVillage.dirty && <span className="dirty-tag">UNCOMMITTED</span>}</span>
         </div>
         <div className="hud-pill top-actions">
           {globalAttention.length > 0 && <button className="permission-pill" onClick={() => {
             const pending = globalAttention[0];
             const target = villages.find((village) => village.id === pending.villageId || village.path === pending.location);
-            if (target) setActiveVillageId(target.id);
+            if (target && !universalMode) setActiveVillageId(target.id);
             setSelectedId(pending.id);
             setMode("follow");
           }}><AlertTriangle size={13} />{globalAttention.length} permission {globalAttention.length === 1 ? "request" : "requests"}</button>}
@@ -869,11 +933,11 @@ function App() {
           {!selectedVillage.demo && <>
             <button className="subtle-button quest-launch" onClick={() => setShowQuestBoard(true)} title="Quest Board"><BookOpen size={14} /><span>Quests</span></button>
           </>}
-          <button className={`subtle-button work-launch ${workCount ? "has-work" : ""}`} onClick={() => setShowWorkBoard(true)} title={workCount ? `${workCount} awaiting you from connected services` : "Work board: tickets and signals from connected services"}><ClipboardList size={14} /><span>Work</span>{workCount > 0 && <span className="level-chip">{workCount}</span>}</button>
+          <button className={`subtle-button work-launch ${workCount || workHasIssues ? "has-work" : ""}`} onClick={() => setShowWorkBoard(true)} title={workHasIssues ? "Work connection needs attention" : workCount ? `${workCount} awaiting you from connected services` : "Work board: tickets and signals from connected services"}><ClipboardList size={14} /><span>Work</span>{workCount > 0 && <span className="level-chip">{workCount}</span>}{workHasIssues && <AlertTriangle size={14} aria-label="Work connection needs attention" />}</button>
           <button className="subtle-button trophy-launch" onClick={() => setShowTrophies(true)} title={`Trophies and realm level (level ${realmLevel})`}><TrophyIcon size={14} /><span>Trophies</span><span className="level-chip">Lv {realmLevel}</span></button>
           <span className="top-divider" />
           <button className="icon-button" aria-label="Toggle theme" title="Toggle theme" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
-          <button className="icon-button" aria-label="Setup" title="Setup and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={16} /></button>
+          <button className="icon-button" aria-label="Settings" title="Settings and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={16} /></button>
           <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void loadSnapshot()}><RefreshCw size={15} /></button>
           <button className="icon-button focus-toggle" aria-label="Hide interface" title="Hide interface (H)" onClick={() => togglePanel("hidden")}><EyeOff size={16} /></button>
         </div>
@@ -885,7 +949,7 @@ function App() {
         <PomodoroLauncher run={pomodoroRun} now={pomodoro.now} musicOn={pomodoro.prefs.musicOn} onOpen={() => setShowPomodoro(true)} onToggleMusic={() => pomodoro.setPrefs({ musicOn: !pomodoro.prefs.musicOn })} />
         <HudPanel title="Agents" eyebrow="THE PARTY" side="left" icon={<Users size={15} />} badge={party.length} collapsed={!panels.agents} onToggle={() => togglePanel("agents")}>
           {party.length ? <div className="agent-list">{roots.map((agent) => renderAgentRow(agent))}</div> : (
-            <div className="empty-state"><Users size={20} /><strong>No agents yet</strong><span>Start an OpenCode session in this repository and an agent will walk out of the guildhall.</span></div>
+            <div className="empty-state"><Users size={20} /><strong>No agents yet</strong><span>{universalMode ? "Start a session in an enabled harness and an agent will walk out of the guildhall." : "Start an OpenCode session in this repository and an agent will walk out of the guildhall."}</span></div>
           )}
           <div className="legend"><span><i className="swatch agent" />Agents glow with a ring and beam</span><span><i className="swatch npc" />Villagers are plain</span></div>
         </HudPanel>
@@ -908,8 +972,8 @@ function App() {
               {selectedAgent.permission && <div className="permission-detail"><span className="inspector-label">OPENCODE PERMISSION REQUEST</span><strong>{selectedAgent.permission.action}</strong>{selectedAgent.permission.message && <p>{selectedAgent.permission.message}</p>}{selectedAgent.permission.resources.length > 0 && <code>{selectedAgent.permission.resources.slice(0, 3).join(", ")}</code>}<div className="permission-actions"><button onClick={() => void answerPermission(selectedAgent, "once")}>Allow once</button><button onClick={() => void answerPermission(selectedAgent, "reject")}>Deny</button><button onClick={() => void answerPermission(selectedAgent, "always")}>Always allow…</button></div></div>}
               <div className="inspector-section"><span className="inspector-label">DETAILS</span>
                 <div className="detail-row"><span>Session</span><code>{selectedAgent.kind === "agent" ? selectedAgent.sessionId.slice(0, 18) : "Ambient NPC"}</code></div>
-                <div className="detail-row"><span>Realm</span><span>{selectedVillage.name}</span></div>
-                {selectedAgent.kind === "agent" ? <div className="detail-row"><span>Branch</span><span>{selectedAgent.branch ?? selectedVillage.branch}</span></div> : <div className="routine-card"><Sparkles size={14} /><span>{selectedAgent.routine}</span></div>}
+                <div className="detail-row"><span>Realm</span><span>{universalMode && selectedAgent.kind === "agent" ? selectedAgent.realmName ?? "Unknown realm" : selectedVillage.name}</span></div>
+                {selectedAgent.kind === "agent" ? <div className="detail-row"><span>Branch</span><span>{selectedAgent.branch ?? (universalMode ? "Unknown" : selectedVillage.branch)}</span></div> : <div className="routine-card"><Sparkles size={14} /><span>{selectedAgent.routine}</span></div>}
               </div>
               {selectedAgent.kind === "agent" && selectedRollup && (
                 <div className="inspector-section">
@@ -942,7 +1006,7 @@ function App() {
             </div>
           </section>
         )}
-        <HudPanel title="Chronicle" eyebrow="REALM ACTIVITY" side="right" icon={<History size={15} />} badge={chronicle.length} collapsed={!panels.chronicle} onToggle={() => togglePanel("chronicle")} className="chronicle-panel" actions={<span className="live-indicator"><span />LIVE</span>}>
+        <HudPanel title="Chronicle" eyebrow={universalMode ? "ALL REALMS" : "REALM ACTIVITY"} side="right" icon={<History size={15} />} badge={chronicle.length} collapsed={!panels.chronicle} onToggle={() => togglePanel("chronicle")} className="chronicle-panel" actions={<span className="live-indicator"><span />LIVE</span>}>
           <div className="chronicle-search"><Search size={14} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search activity" aria-label="Search activity" /><ListFilter size={14} /></div>
           <div className="chip-row">{(["all", "working", "attention", "complete"] as const).map((key) => <button key={key} className={eventFilter === key ? "on" : ""} onClick={() => setEventFilter(key)}>{key === "all" ? "All" : key === "working" ? "Working" : key === "attention" ? "Attention" : "Done"}</button>)}</div>
           <div className="event-list">
@@ -954,7 +1018,7 @@ function App() {
                   if (target) follow(target);
                 }}>
                   <div className="event-rail"><span className={`event-dot event-${entry.state}`}><Icon size={10} /></span>{index < filteredChronicle.length - 1 && <i />}</div>
-                  <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{describeEntry(entry)}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
+                  <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{describeEntry(entry)}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{universalMode && <span className="event-badge">{realmName(villages, entry.villageId)}</span>}{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
                 </button>
               );
             }) : <div className="empty-state"><BookOpen size={20} /><strong>No activity yet</strong><span>Agent activity will appear here.</span></div>}
@@ -979,8 +1043,8 @@ function App() {
             <CostPanel sessions={costs} usage={usage} compact lead={<>
               <div className="stat"><span className="micro-label">AGENTS</span><strong>{party.length}</strong><small>{agents.length - party.length} locals</small></div>
               <div className="stat"><span className="micro-label">AT WORK</span><strong>{workingCount}</strong><small>tools running</small></div>
-              <div className={`stat ${attentionCount ? "alert" : ""}`}><span className="micro-label">AWAITING</span><strong>{attentionCount.toString().padStart(2, "0")}</strong><small>{attentionCount ? "review required" : workCount ? `${workCount} on the work board` : "all clear"}</small></div>
-              <div className="stat"><span className="micro-label">TOKENS</span><strong>{costs.hasTokens ? formatTokens(totalTokens(costs.tokens)) : "—"}</strong><small>this realm</small></div>
+              <div className={`stat ${attentionCount ? "alert" : ""}`}><span className="micro-label">AWAITING</span><strong>{attentionCount.toString().padStart(2, "0")}</strong><small>{attentionCount ? "review required" : workHasIssues ? "work connection needs attention" : workCount ? `${workCount} on the work board` : "all clear"}</small></div>
+              <div className="stat"><span className="micro-label">TOKENS</span><strong>{costs.hasTokens ? formatTokens(totalTokens(costs.tokens)) : "—"}</strong><small>{universalMode ? "all realms" : "this realm"}</small></div>
             </>} />
             <div className="dock-controls">
               <div className="camera-toggle">
@@ -1021,47 +1085,57 @@ function App() {
           spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} />
       )}
 
-      {showSetup && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowSetup(false); }}>
-        <section className="setup-modal">
-          <div className="modal-heading"><div className="setup-emblem"><Sparkles size={19} /></div><button className="icon-button" aria-label="Close setup" onClick={() => setShowSetup(false)}><X size={17} /></button></div>
-          <div className="eyebrow">REALM CONFIGURATION</div><h2>Prepare your village</h2><p className="modal-subtitle">Connect local projects and OpenCode. Demo mode is always available without live connections.</p>
-          <div className="diagnostic-list">
+      {showSetup && <SettingsWindow onClose={() => setShowSetup(false)} sections={{
+        general: <>
+          <h3>General</h3><p className="settings-intro">The essentials for your local Gitkeep experience.</p>
+          <div className="settings-section"><h4>Appearance &amp; alerts</h4>
+            <label className="settings-row"><span><strong>Interface theme</strong><small>Choose the look of your panels and windows.</small></span><select value={theme} onChange={(event) => setTheme(event.target.value as "dark" | "light")}><option value="dark">Dark</option><option value="light">Light</option></select></label>
+            <label className="settings-row"><span><strong>Native permission alerts</strong><small>Show a minimal macOS notification while Gitkeep is running. Requires OpenCode.</small></span><input type="checkbox" checked={Boolean(snapshot?.setup.notificationsEnabled)} disabled={snapshot?.setup.opencode !== "connected"} onChange={async (event) => {
+              const response = await fetch(`${API}/notifications`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ enabled: event.currentTarget.checked }) });
+              if (!response.ok) { const body = await response.json(); setError(body.error ?? "Could not update notification setting"); }
+              await loadSnapshot();
+            }} /></label>
+          </div>
+          <div className="settings-section"><h4>Diagnostics</h4><div className="diagnostic-list">
             <div className="diagnostic-row"><span className="diagnostic-icon"><Radio size={16} /></span><div><strong>OpenCode service</strong><small>{snapshot?.setup.opencode === "connected" ? `Connected · ${snapshot.setup.opencodeUrl}` : "Not connected to the local service"}</small></div><span className={`diagnostic-status ${snapshot?.setup.opencode === "connected" ? "ok" : ""}`}>{snapshot?.setup.opencode === "connected" ? "READY" : "OPTIONAL"}</span></div>
             <div className="diagnostic-row"><span className="diagnostic-icon"><GitFork size={16} /></span><div><strong>GitHub CLI</strong><small>{snapshot?.setup.gh === "available" ? "Authenticated and ready" : snapshot?.setup.gh === "unauthenticated" ? "Installed; sign in with gh auth login" : "GitHub features optional for monitoring"}</small></div><span className={`diagnostic-status ${snapshot?.setup.gh === "available" ? "ok" : ""}`}>{snapshot?.setup.gh === "available" ? "READY" : "OPTIONAL"}</span></div>
             <div className="diagnostic-row"><span className="diagnostic-icon"><Coins size={16} /></span><div><strong>Cost estimates</strong><small>{usage?.unpricedModels.length ? `No pricing for ${usage.unpricedModels.join(", ")}` : "Uses OpenCode model pricing"}</small></div><span className="diagnostic-status ok">AUTO</span></div>
-            <div className="diagnostic-row"><span className="diagnostic-icon"><Check size={16} /></span><div><strong>Demo realm</strong><small>Interactive scene with simulated activity</small></div><span className="diagnostic-status ok">READY</span></div>
-          </div>
-          <label className="notification-setting"><input type="checkbox" checked={Boolean(snapshot?.setup.notificationsEnabled)} disabled={snapshot?.setup.opencode !== "connected"} onChange={async (event) => {
-            const enabled = event.currentTarget.checked;
-            const response = await fetch(`${API}/notifications`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ enabled }) });
-            if (!response.ok) {
-              const body = await response.json();
-              setError(body.error ?? "Could not update notification setting");
-            }
-            await loadSnapshot();
-          }} /><span><strong>Native permission alerts</strong><small>Show a minimal macOS notification while Gitkeep is running.</small></span></label>
-          {snapshot?.setup.opencode !== "connected" && <button className="secondary-wide" onClick={() => void connectOpenCode()}><RefreshCw size={15} /> Discover / start OpenCode</button>}
-          <form className="repo-form" onSubmit={addRepository}><label htmlFor="repo-path">Add a local repository</label><div className="input-action"><input id="repo-path" value={repoPath} onChange={(event) => setRepoPath(event.target.value)} placeholder="/Users/you/Dev/project" required /><button type="submit"><Plus size={15} /> Add</button></div><small>Enter the path to a Git checkout. No files are read or changed.</small></form>
-          <div className="diagnostic-list">
-            <HarnessSettings harnesses={snapshot?.harnesses} onChange={() => void loadSnapshot()} />
-            <OllamaSettings selected={balladModel} onSelect={(model) => {
-              setBalladModel(model || undefined);
-              void fetch(`${API}/ballad-settings`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ model }) });
-            }} />
-          </div>
-          <UnitSettings />
-          <label className="quality-setting"><span><strong>Village performance</strong><small>{quality.profile === "auto" ? `Power: ${quality.power === "plugged-in" ? "plugged in" : quality.power === "battery" ? "battery" : "unknown · using Balanced"}` : "Manual profile · saved on this device"}</small></span><select value={quality.profile} onChange={(event) => quality.setProfile(event.target.value as QualityProfile)}>{(Object.keys(QUALITY_LABELS) as QualityProfile[]).map((profile) => <option key={profile} value={profile}>{QUALITY_LABELS[profile]}</option>)}</select></label>
+          </div>{snapshot?.setup.opencode !== "connected" && <button className="secondary-wide" onClick={() => void connectOpenCode()}><RefreshCw size={15} /> Discover / start OpenCode</button>}</div>
+          <div className="settings-section"><h4>Repositories</h4><form className="repo-form" onSubmit={addRepository}><label htmlFor="repo-path">Add a local repository</label><div className="input-action"><input id="repo-path" value={repoPath} onChange={(event) => setRepoPath(event.target.value)} placeholder="/Users/you/Dev/project" required /><button type="submit"><Plus size={15} /> Add</button></div><small>Enter the path to a Git checkout. No files are read or changed.</small></form></div>
           <button className="attr-launch" onClick={() => { setShowSetup(false); setShowAttributions(true); }}><HeartIcon size={14} /><span>Sounds, music &amp; credits</span><ArrowUpRight size={13} /></button>
-          <div className="modal-foot"><span><Shield size={13} />Local-only · minimal data</span><button className="text-button" onClick={() => setShowSetup(false)}>Continue to demo <ArrowUpRight size={14} /></button></div>
-        </section>
-      </div>}
+        </>,
+        village: <>
+          <h3>Village</h3><p className="settings-intro">Set the mood, performance, and inhabitants of your world.</p>
+          <div className="settings-section"><h4>World</h4>
+            <label className="settings-row"><span><strong>Peaceful mode</strong><small>Prevent attacks from bears, dragons, wolves and raiders. Current attacks end immediately; friendly wildlife still visits.</small></span><input type="checkbox" checked={peaceful} onChange={(event) => setPeaceful(event.target.checked)} /></label>
+            <label className="settings-row"><span><strong>Weather</strong><small>Christmas snow and rain cannot be enabled together.</small></span><select value={weather} onChange={(event) => { const next = event.target.value as WeatherMode; setWeather(next); if (next !== "clear") setChristmas(false); }}>{WEATHER_ORDER.map((mode) => <option key={mode} value={mode}>{WEATHER_LABEL[mode]}</option>)}</select></label>
+            <label className="settings-row"><span><strong>Christmas in the village</strong><small>Cover the village in snow and welcome festive visitors.</small></span><input type="checkbox" checked={christmas} onChange={toggleChristmas} /></label>
+            <label className="settings-row"><span><strong>Village performance</strong><small>{quality.profile === "auto" ? `Power: ${quality.power === "plugged-in" ? "plugged in" : quality.power === "battery" ? "battery" : "unknown · using Balanced"}` : "Manual profile · saved on this device"}</small></span><select value={quality.profile} onChange={(event) => quality.setProfile(event.target.value as QualityProfile)}>{(Object.keys(QUALITY_LABELS) as QualityProfile[]).map((profile) => <option key={profile} value={profile}>{QUALITY_LABELS[profile]}</option>)}</select></label>
+          </div><div className="settings-section"><h4>Characters</h4><UnitSettings /></div>
+        </>,
+        pomodoro: <PomodoroSettings prefs={pomodoro.prefs} setPrefs={pomodoro.setPrefs} />,
+        audio: <><h3>Audio</h3><p className="settings-intro">A soundtrack for the village and your focus sessions.</p>
+          <label className="settings-row"><span><strong>Village sound</strong><small>Enable village music, effects and announcements.</small></span><input type="checkbox" checked={soundEnabled} onChange={() => void toggleAudio()} /></label>
+          <label className="settings-row"><span><strong>Village music volume</strong></span><input aria-label="Village music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))} /></label>
+          <label className="settings-row"><span><strong>Effects volume</strong></span><input aria-label="Village effects volume" type="range" min="0" max="1" step="0.01" value={sfxVolume} onChange={(event) => setSfxVolume(Number(event.target.value))} /></label>
+          <div className="settings-section"><h4>Music sources</h4><AudioTab prefs={pomodoro.prefs} setPrefs={pomodoro.setPrefs} villageMusicOn={villageMusicOn} soundEnabled={soundEnabled} onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} library={pomodoroMusic.library} current={pomodoroMusic.current} error={pomodoroMusic.error} onReload={pomodoroMusic.reload} onNext={pomodoroMusic.next} spotify={spotify} onOpenSpotify={() => { setShowSetup(false); setShowSpotify(true); }} runActive={Boolean(pomodoro.run && !pomodoro.run.finished)} /></div>
+        </>,
+        integrations: <><h3>Integrations</h3><p className="settings-intro">Connect your tools to bring agents, music, and work into the village.</p>
+          <div className="settings-section"><h4>Coding agents &amp; the bard</h4><div className="diagnostic-list"><HarnessSettings harnesses={snapshot?.harnesses} onChange={() => void loadSnapshot()} /><OllamaSettings selected={balladModel} onSelect={(model) => { setBalladModel(model || undefined); void fetch(`${API}/ballad-settings`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ model }) }); }} /></div></div>
+          <div className="settings-section"><h4>Work connectors</h4>
+            {!signals.liveBoard ? <p className="settings-note">Loading connections…</p> : <>{signals.liveBoard.problems.map((problem) => <p className="settings-note" role="alert" key={problem}>{problem}</p>)}{signals.liveBoard.connectors.length ? <ul className="pr-list">{signals.liveBoard.connectors.map((connector) => <Connector key={connector.id} connector={connector} onToggle={signals.setLiveConnector} onProjects={signals.setLiveProjects} />)}</ul> : <p className="settings-note">No work connectors configured yet.</p>}</>}
+            <ConnectorGuide />
+          </div>
+          <div className="settings-section"><h4>Music</h4><button className="attr-launch" onClick={() => { setShowSetup(false); setShowSpotify(true); }}><Music2 size={14} /><span>Manage Spotify connection</span><ArrowUpRight size={13} /></button></div>
+        </>,
+      }} />}
       {showAttributions && <AttributionsModal onBack={() => { setShowAttributions(false); setShowSetup(true); }} onClose={() => setShowAttributions(false)} />}
       {showAlbum && <AlbumPreview playback={spotify.playback} getAnchor={getPriestessAnchor} onClose={() => setShowAlbum(false)} onOpenSpotify={() => setShowSpotify(true)} />}
       {showSpotify && <SpotifyPanel spotify={spotify} onClose={() => setShowSpotify(false)} />}
       {showBallad && <BalladPanel village={selectedVillage} onClose={() => setShowBallad(false)} />}
       {showPrs && <PrPanel dashboard={prs.dashboard} demo={isDemoVillage} onClose={() => setShowPrs(false)} onRefresh={prs.refresh} />}
       {showGitTree && !selectedVillage.demo && <GitTreePanel village={selectedVillage} onClose={() => setShowGitTree(false)} />}
-      {showWorkBoard && <WorkBoard board={signals.board} demo={isDemoVillage} onClose={() => setShowWorkBoard(false)} onRefresh={signals.refresh} onDismiss={signals.dismiss} onToggle={signals.setEnabled} />}
+      {showWorkBoard && <WorkBoard board={signals.board} demo={isDemoVillage} onClose={() => setShowWorkBoard(false)} onRefresh={signals.refresh} onMarkSeen={signals.markSeen} onToggle={signals.setEnabled} onProjects={signals.setProjects} />}
       {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
       {showPomodoro && <PomodoroPanel pomodoro={pomodoro} realmName={selectedVillage.name} villageMusicOn={villageMusicOn} soundEnabled={soundEnabled}
         onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} music={pomodoroMusic} spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} onClose={() => setShowPomodoro(false)} onStart={startSession} />}

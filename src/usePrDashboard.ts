@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEMO_ANNOUNCEMENTS, DEMO_PRS, demoAnnounceDelay } from "./demoPrs";
 import type { Announcement, PrDashboard } from "./prTypes";
 import { parsePrEvent } from "./starGirlLogic";
+import { parseSeenPrs, prSeenKey, prSeenStorageKey, type SeenPrs } from "./prSeen";
 
 interface Options {
   demo: boolean;
@@ -12,7 +13,10 @@ interface Options {
 /** PR dashboard state for the star girl: live from the bridge (GET + SSE) or scripted for the demo realm. */
 export function usePrDashboard({ demo, onAnnounce }: Options) {
   const [live, setLive] = useState<PrDashboard | null>(null);
-  const [unseen, setUnseen] = useState(0);
+  const [demoNews, setDemoNews] = useState<Set<string>>(() => new Set());
+  const [marks, setMarks] = useState<{ scope: string; values: SeenPrs; ready: boolean }>({ scope: "", values: {}, ready: false });
+  const dashboard = useMemo(() => (demo ? DEMO_PRS : live), [demo, live]);
+  const scope = prSeenStorageKey(dashboard?.viewer?.login, demo);
   const announceRef = useRef(onAnnounce);
   announceRef.current = onAnnounce;
 
@@ -28,8 +32,9 @@ export function usePrDashboard({ demo, onAnnounce }: Options) {
     if (!demo) return;
     let index = 0;
     let timer = window.setTimeout(function tick() {
-      announceRef.current([{ ...DEMO_ANNOUNCEMENTS[index % DEMO_ANNOUNCEMENTS.length], id: `demo-${index}` }]);
-      setUnseen((count) => count + 1);
+      const announcement = { ...DEMO_ANNOUNCEMENTS[index % DEMO_ANNOUNCEMENTS.length], id: `demo-${index}` };
+      announceRef.current([announcement]);
+      setDemoNews((current) => new Set([...current, prSeenKey(announcement.pr)]));
       index += 1;
       timer = window.setTimeout(tick, demoAnnounceDelay());
     }, 12_000);
@@ -43,7 +48,6 @@ export function usePrDashboard({ demo, onAnnounce }: Options) {
     if (event.kind === "dashboard") setLive(event.dashboard);
     else if (!demo) {
       announceRef.current(event.announcements);
-      setUnseen((count) => count + event.announcements.length);
     }
   }, [demo]);
 
@@ -55,7 +59,29 @@ export function usePrDashboard({ demo, onAnnounce }: Options) {
     } catch { /* the next poll will catch up */ }
   }, []);
 
-  const dashboard = useMemo(() => (demo ? DEMO_PRS : live), [demo, live]);
-  const markSeen = useCallback(() => setUnseen(0), []);
-  return { dashboard, unseen, markSeen, handleEvent, refresh };
+  useEffect(() => {
+    if (!dashboard) return;
+    let cancelled = false;
+    let changes = 0;
+    setMarks({ scope, values: {}, ready: false });
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope: string; marks: SeenPrs }>).detail;
+      if (detail?.scope !== scope) return;
+      changes++;
+      setMarks({ scope, values: detail.marks, ready: true });
+    };
+    window.addEventListener("gitkeep-pr-seen", sync);
+    const started = changes;
+    void fetch(`/api/prs/seen?scope=${encodeURIComponent(scope)}`).then((response) => response.ok ? response.json() : null)
+      .then((value) => { if (!cancelled && value && changes === started) setMarks({ scope, values: parseSeenPrs(JSON.stringify(value)), ready: true }); })
+      .catch(() => undefined);
+    return () => { cancelled = true; window.removeEventListener("gitkeep-pr-seen", sync); };
+  }, [scope, Boolean(dashboard)]);
+
+  const unseen = useMemo(() => {
+    if (!dashboard || marks.scope !== scope || !marks.ready) return 0;
+    const items = [...dashboard.mine, ...dashboard.reviewRequests, ...(dashboard.mentioned ?? []), ...dashboard.closed];
+    return new Set(items.filter((item) => !marks.values[prSeenKey(item)] && (demo ? demoNews.has(prSeenKey(item)) : item.activityRevision !== undefined)).map(prSeenKey)).size;
+  }, [dashboard, marks, scope, demo, demoNews]);
+  return { dashboard, unseen, handleEvent, refresh };
 }

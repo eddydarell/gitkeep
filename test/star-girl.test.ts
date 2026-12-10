@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { DEMO_ANNOUNCEMENTS, DEMO_PRS } from "../src/demoPrs.js";
 import type { Announcement, PrDashboard } from "../src/prTypes.js";
+import { parseSeenPrs, prSeenKey, prSeenStorageKey } from "../src/prSeen.js";
 import {
   AnnouncementQueue, BUBBLE_GAP, cleanLine, closedStateLabel, deploymentStages, evidenceUrl, nextAmbientDelay, parsePrEvent, pickAmbient, statusChips, tabCounts, tabItems,
 } from "../src/starGirlLogic.js";
@@ -60,6 +61,24 @@ test("tabs group the dashboard, with review requests under Needs you", () => {
   assert.equal(tabItems(DEMO_PRS, "mine")[0].updatedAt >= tabItems(DEMO_PRS, "mine")[1].updatedAt, true);
 });
 
+test("seen PRs sort last in every tab without changing dashboard ordering or counts", () => {
+  for (const tab of ["needs", "mine", "conflicts", "comments", "closed"] as const) {
+    const original = tabItems(DEMO_PRS, tab);
+    if (original.length < 2) continue;
+    const seen = { [prSeenKey(original[0])]: "2026-01-02T03:04:05.000Z" };
+    const sorted = tabItems(DEMO_PRS, tab, seen);
+    assert.deepEqual(sorted.map((item) => item.id), [...original.slice(1), original[0]].map((item) => item.id));
+    assert.deepEqual(tabItems(DEMO_PRS, tab), original);
+    assert.equal(tabCounts(DEMO_PRS, seen)[tab], original.length - 1);
+  }
+  assert.equal(prSeenKey({ repo: "Owner/Repo", number: 12 }), "owner/repo#12");
+  assert.equal(prSeenStorageKey("Alice", false), prSeenStorageKey("alice", false));
+  assert.notEqual(prSeenStorageKey("alice", false), prSeenStorageKey("alice", true));
+  assert.notEqual(prSeenStorageKey("alice", false), prSeenStorageKey("bob", false));
+  assert.deepEqual(parseSeenPrs('{"a":"2026-01-02T03:04:05.000Z","b":"invalid"}'), { a: "2026-01-02T03:04:05.000Z" });
+  assert.deepEqual(parseSeenPrs("not json"), {});
+});
+
 test("closed tab sorts by close time and deployment stages do not invent evidence", () => {
   const closed = tabItems(DEMO_PRS, "closed");
   assert.equal(closed.length, 4);
@@ -88,13 +107,23 @@ test("deployment evidence links accept only absolute HTTP(S) URLs", () => {
 test("closed details and non-blocking errors render accessible evidence", async () => {
   const vite = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "silent" });
   try {
-    const { PrPanel, ClosedDetails, ClosedScope } = await vite.ssrLoadModule("/src/components/PrPanel.tsx");
+    const { PrPanel, Row, ClosedDetails, ClosedScope } = await vite.ssrLoadModule("/src/components/PrPanel.tsx");
+    const row = renderToStaticMarkup(createElement(Row, { item: DEMO_PRS.mine[0], closed: false, seenAt: "2026-01-02T03:04:05.000Z", onOpen: () => {}, onToggleSeen: () => {} }));
+    assert.match(row, /Seen in the village/);
+    assert.match(row, /dateTime="2026-01-02T03:04:05.000Z"/);
+    assert.match(row, /Mark unseen/);
+    const unseenRow = renderToStaticMarkup(createElement(Row, { item: DEMO_PRS.mine[0], closed: false, onOpen: () => {}, onToggleSeen: () => {} }));
+    assert.match(unseenRow, /Mark seen/);
     const details = renderToStaticMarkup(createElement(ClosedDetails, { item: DEMO_PRS.closed[0] }));
     assert.match(details, /<details/);
     assert.match(details, /DEV<\/strong>.*Reached/);
     assert.match(details, /historical evidence/);
     assert.match(details, /View deployment evidence/);
     assert.match(details, /Evidence time:/);
+    const liveDetails = renderToStaticMarkup(createElement(ClosedDetails, { item: { ...DEMO_PRS.closed[0], deployments: [{ ...DEMO_PRS.closed[0].deployments![0], reportedLive: { status: "included", version: "abc123", updatedAt: "2026-01-02T03:04:05.000Z", url: "https://example.test/deploy" } }] } }));
+    assert.match(liveDetails, /Reported live: Included/);
+    assert.match(liveDetails, /Reported version:.*abc123/);
+    assert.match(liveDetails, /View reported live evidence/);
     assert.match(details, /Merge SHA:.*a1b2c3d4e5f6/);
     const unsafe = renderToStaticMarkup(createElement(ClosedDetails, { item: { ...DEMO_PRS.closed[0], deployments: [{ ...DEMO_PRS.closed[0].deployments![0], url: "javascript:alert(1)" }] } }));
     assert.doesNotMatch(unsafe, /href="javascript:/i);

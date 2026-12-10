@@ -115,7 +115,7 @@ export class HarnessRegistry extends EventEmitter<HarnessRegistryEvents> {
         const records = await harness.poll!(now).catch(() => []);
         records.forEach((record) => this.emit("activity", record));
       }
-      const signature = this.visibleSessions(now).map((session) => `${session.harness}:${session.sessionId}:${session.state}:${session.toolName ?? ""}:${session.tokens?.output ?? 0}`).sort().join("|");
+      const signature = this.visibleSessions(now).map((session) => JSON.stringify([session.harness, session.sessionId, session.cwd, session.state, session.toolName, session.parentSessionId, session.model, session.tokens])).sort().join("|");
       if (signature !== this.signature) {
         this.signature = signature;
         this.emit("change");
@@ -132,11 +132,11 @@ export class HarnessRegistry extends EventEmitter<HarnessRegistryEvents> {
   }
 
   /** Neutral agents for external sessions whose directory belongs to a registered village or worktree. */
-  agents(directories: readonly VillageDirectory[], now = Date.now()): Agent[] {
+  agents(directories: readonly VillageDirectory[], now = Date.now(), includeUnknown = false): Agent[] {
     const result: Agent[] = [];
     for (const session of this.visibleSessions(now)) {
       const match = matchVillageDirectory(session.cwd, directories);
-      if (!match) continue;
+      if (!match && !includeUnknown) continue;
       const label = this.get(session.harness)?.label ?? "Coding agent";
       result.push({
         id: `session-${session.sessionId}`,
@@ -147,14 +147,15 @@ export class HarnessRegistry extends EventEmitter<HarnessRegistryEvents> {
         state: session.state,
         kind: "agent",
         color: session.state === "working" ? "#8eaa77" : "#c6a45d",
-        villageId: match.villageId,
+        villageId: match?.villageId,
         location: session.cwd,
-        branch: match.branch,
+        branch: match?.branch,
         inputTokens: session.tokens?.input,
         outputTokens: session.tokens?.output,
         tokens: session.tokens,
         model: session.model,
         parentSessionId: session.parentSessionId,
+        sessionTitle: session.title,
         activity: session.activity,
         toolName: session.toolName,
       });

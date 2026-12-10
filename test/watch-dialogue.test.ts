@@ -6,6 +6,9 @@ const report: WatchReport = {
   currentThreat: null,
   recentAttacks: [],
   underAttack: false,
+  raining: false,
+  snowy: false,
+  wetness: 0,
   residents: 12,
   animals: 9,
   guards: 3,
@@ -14,6 +17,13 @@ const report: WatchReport = {
 test("patrol guards can report an active threat and the recent attack history", () => {
   assert.match(guardDialogue(() => 0, { ...report, currentThreat: "Emberwing", underAttack: true }), /holding the line against Emberwing/);
   assert.match(guardDialogue(() => 0, { ...report, recentAttacks: ["Emberwing", "Bramble"] }), /Emberwing.*Bramble/);
+});
+
+test("patrol guards describe the current weather and lingering puddles", () => {
+  assert.match(guardDialogue(() => 0.3, { ...report, raining: true }), /rain.*puddles/i);
+  assert.match(guardDialogue(() => 0.3, { ...report, snowy: true }), /snow/i);
+  assert.match(guardDialogue(() => 0.3, { ...report, raining: false, wetness: 0.8 }), /rain has passed.*wet/i);
+  assert.match(guardDialogue(() => 0.3, report), /clear skies/i);
 });
 
 test("patrol guards share current village population and watch stats", () => {

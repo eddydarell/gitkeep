@@ -7,7 +7,7 @@ export function demoBoard(): SignalBoard {
   const at = minutesAgo(2);
   return {
     connectors: [
-      { id: "azure-devops", label: "Azure DevOps", source: "azure-devops", transport: "stdio", enabled: true, state: "connected", lastSuccessAt: at, lastAttemptAt: at, signalCount: 3 },
+      { id: "azure-devops", label: "Azure DevOps", source: "azure-devops", transport: "stdio", enabled: true, state: "connected", lastSuccessAt: at, lastAttemptAt: at, signalCount: 3, availableProjects: ["Site"], selectedProjects: null },
       { id: "kubernetes", label: "Kubernetes", source: "kubernetes", transport: "stdio", enabled: false, state: "disabled", signalCount: 0 },
     ],
     signals: [

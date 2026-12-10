@@ -74,6 +74,10 @@ export interface Agent {
   state: AgentState;
   sessionId: string;
   villageId?: string;
+  /** Display-only realm name for universal-mode nameplates. */
+  realmName?: string;
+  /** Whether the agent is visiting from another or unknown realm. */
+  foreign?: boolean;
   location?: string;
   branch?: string;
   inputTokens?: number;
@@ -85,6 +89,8 @@ export interface Agent {
   estimatedCostUsd?: number;
   model?: ModelIdentity;
   parentSessionId?: string;
+  /** The session's title as its harness names it. */
+  sessionTitle?: string;
   activity?: AgentActivity;
   lastOutcome?: "success" | "failure";
   lastOutcomeAt?: number;
@@ -138,6 +144,7 @@ export interface SetupStatus {
 
 export interface Snapshot {
   mode: "demo" | "live";
+  universalMode?: boolean;
   setup: SetupStatus;
   villages: Village[];
   agents: Agent[];

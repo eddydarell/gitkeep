@@ -92,6 +92,28 @@ export class Ecology {
   snowy = false;
   raining = false;
   private readonly nightWatch: NightWatch;
+  private peaceful = false;
+
+  /** Prevent raids and end any encounter already in progress. */
+  setPeaceful(on: boolean) {
+    if (this.peaceful === on) return;
+    this.peaceful = on;
+    if (!on) {
+      const now = this.ctx.now();
+      this.next.bear = now + 40;
+      this.next.dragon = now + 120;
+      this.next.raider = this.raining && this.phase === "day" ? now + 45 : Infinity;
+      this.next.wolves = this.phase === "night" && this.clearSky ? now + 45 : Infinity;
+      return;
+    }
+    const hadThreat = this.threat !== null;
+    this.threat = null;
+    this.nightWatch.setThreat(null);
+    this.combat.stop();
+    this.all().filter((actor) => actor.wildlife && ["bear", "dragon", "wolf", "boar", "colossus"].includes(actor.wildlife))
+      .forEach((actor) => this.ctx.remove(actor));
+    if (hadThreat) this.onThreatChange(false, null);
+  }
 
   constructor(
     private readonly ctx: WorldContext,
@@ -164,6 +186,7 @@ export class Ecology {
 
   trigger(kind: WildlifeTrigger): boolean {
     if (!this.started) return false;
+    if (this.peaceful && ["bear", "dragon", "wolves", "boar", "colossus", "attacker"].includes(kind)) return false;
     if (kind === "bear") return this.beginBear();
     if (kind === "dragon") return this.beginDragon();
     if (kind === "wolves") return this.beginWolfPack();
@@ -202,7 +225,7 @@ export class Ecology {
 
   private beginBear(): boolean {
     const { ctx } = this;
-    if (this.phase === "night" || this.raining || this.one("bear")) return false;
+    if (this.peaceful || this.phase === "night" || this.raining || this.one("bear")) return false;
     const entry = ctx.rimEntry(0.62, ctx.landmark("watchtower") ?? ctx.center);
     if (!entry) return false;
     const bear = this.spawn("bear", { position: entry, lifetime: 95 });
@@ -217,7 +240,7 @@ export class Ecology {
 
   private beginDragon(): boolean {
     const { ctx } = this;
-    if (this.phase === "night" || this.raining || this.one("dragon")) return false;
+    if (this.peaceful || this.phase === "night" || this.raining || this.one("dragon")) return false;
     const angle = ctx.random() * Math.PI * 2;
     const b = ctx.bounds;
     const reach = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.5 + 12;
@@ -249,7 +272,7 @@ export class Ecology {
 
   private beginWolfPack(): boolean {
     const { ctx } = this;
-    if (this.all("wolf").length || this.phase !== "night" || !this.clearSky) return false;
+    if (this.peaceful || this.all("wolf").length || this.phase !== "night" || !this.clearSky) return false;
     const entry = ctx.rimEntry(0.3, ctx.landmark("watchtower") ?? ctx.center);
     if (!entry) return false;
     const size = 3 + Math.floor(ctx.random() * 3);
@@ -269,7 +292,7 @@ export class Ecology {
 
   private beginRaider(wanted?: "boar" | "colossus"): boolean {
     const { ctx } = this;
-    if (!this.raining || this.phase === "night" || this.raiders().length) return false;
+    if (this.peaceful || !this.raining || this.phase === "night" || this.raiders().length) return false;
     const kind = wanted ?? (ctx.random() < 0.65 ? "boar" : "colossus");
     const entry = ctx.rimEntry(kind === "boar" ? 0.5 : 0.95, ctx.landmark("watchtower") ?? ctx.center);
     if (!entry) return false;

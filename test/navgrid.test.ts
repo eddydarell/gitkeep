@@ -3,6 +3,7 @@ import test from "node:test";
 import { NavGrid, triangleOverlapsRect } from "../src/scene/nav/NavGrid.js";
 import { extractNavSource } from "../src/scene/nav/extract.js";
 import { VillageNavigation } from "../src/scene/Navigation.js";
+import { agentRoamingDestination } from "../src/scene/world/agentRoaming.js";
 import { loadGlbAsObject, normalizeKit } from "./helpers/kit.js";
 
 const kit = normalizeKit(loadGlbAsObject(new URL("../assets/kit-medieval-village-kit-ca0b43.glb", import.meta.url)));
@@ -82,6 +83,21 @@ test("landmarks route to each other along walkable ground", () => {
     const direct = Math.hypot(points[to].x - points[from].x, points[to].z - points[from].z);
     assert.ok(length < direct * 2.4 + 3, `route is not absurdly long (${length.toFixed(1)} vs ${direct.toFixed(1)})`);
   }
+});
+
+test("agent roaming reaches beyond the guild house on walkable paths", () => {
+  const hall = navigation.landmarks.get("house-two-story")!;
+  const start = grid.nearestWalkable(hall.x, hall.z, 0.44, 10)!;
+  let distant = 0;
+  for (let index = 0; index < 30; index += 1) {
+    const destination = agentRoamingDestination(grid, random, start, 0.44);
+    assert.ok(destination);
+    assert.ok(grid.isWalkable(destination.x, destination.z, 0.44));
+    assert.ok(grid.findPath(start, destination, { radius: 0.44 }));
+    assert.ok(Math.hypot(destination.x - start.x, destination.z - start.z) >= 5);
+    if (Math.hypot(destination.x - hall.x, destination.z - hall.z) > 10.5) distant += 1;
+  }
+  assert.ok(distant > 10, `expected village-wide destinations, got ${distant}`);
 });
 
 test("sliding movement can never enter blocked cells or leave the map", () => {

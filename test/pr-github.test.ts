@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classify } from "../server/github/pr/classify.js";
-import { buildDashboard, buildSearches, DASHBOARD_QUERY } from "../server/github/pr/client.js";
+import { buildDashboard, buildSearches, DASHBOARD_QUERY, fetchDashboard } from "../server/github/pr/client.js";
 import { diffDashboards, pruneSeen } from "../server/github/pr/diff.js";
 import { PrPoller } from "../server/github/pr/poller.js";
+import { observePrActivity, type PrActivityData } from "../server/github/pr/activity.js";
 import { resolveToken } from "../server/github/pr/token.js";
 import { demoDashboard } from "../server/github/pr/demo.js";
 
@@ -49,6 +50,7 @@ const data = (over: Record<string, unknown> = {}) => ({
   viewer: { login: "me" },
   authored: empty,
   review: empty,
+  mentioned: { nodes: [], pageInfo: { hasNextPage: false } },
   reviewed: empty,
   merged: empty,
   closed: { nodes: [], pageInfo: { hasNextPage: false } },
@@ -86,6 +88,35 @@ test("buildDashboard carries mergeable and partial lists", () => {
   assert.equal(nestedRollup.rollupState, "FAILURE");
   assert.equal(nestedRollup.flags.ciFailed, true);
   assert.match(buildSearches(["acme"], Date.UTC(2026, 0, 15)).merged, /org:acme.*merged:>=2026-01-01|merged:>=2026-01-01.*org:acme/);
+});
+
+test("recent comments identify mentions without exposing comment bodies in activity metadata", () => {
+  const item = node("mentioned", {
+    author: { login: "someone" },
+    comments: { totalCount: 2, nodes: [
+      { id: "c1", createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z", author: { login: "alice" }, bodyText: "Hello @me, private text" },
+      { id: "c2", createdAt: "2026-01-03T00:00:00Z", updatedAt: "2026-01-03T00:00:00Z", author: { login: "me" }, bodyText: "My own reply" },
+    ], pageInfo: { hasPreviousPage: false } },
+    reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } },
+    activityTimeline: { nodes: [{ __typename: "LabeledEvent", id: "label1", createdAt: "2026-01-03T00:00:00Z", actor: { login: "bob" } }], pageInfo: { hasPreviousPage: false } },
+  });
+  const d = buildDashboard(data({ mentioned: { nodes: [item], pageInfo: { hasNextPage: false } } }), null).dashboard;
+  assert.equal(d.mentioned?.[0].activityEvents?.[0].mentionsViewer, true);
+  assert.equal(d.mentioned?.[0].activityEvents?.[1].mentionsViewer, false);
+  assert.equal(d.mentioned?.[0].activityEvents?.[2].label, "labels");
+  assert.equal(d.mentioned?.[0].activityIncomplete, false);
+  assert.doesNotMatch(JSON.stringify(d.mentioned?.[0].activityEvents), /private text|My own reply/);
+  assert.match(buildSearches([]).mentioned, /mentions:@me/);
+});
+
+test("comment edits attribute the update to the editor rather than the original author", () => {
+  const activity: PrActivityData = { accounts: {} };
+  const marks: Record<string, string> = {};
+  const comment = (editedAt: string | null, editor: string | null) => ({ id: "c1", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: editedAt ?? "2026-01-01T00:00:00.000Z", lastEditedAt: editedAt, author: { login: "bob" }, editor: editor ? { login: editor } : null, bodyText: "text" });
+  const snapshot = (at: string, value: ReturnType<typeof comment>) => buildDashboard(data({ authored: { nodes: [node("p", { comments: { totalCount: 1, nodes: [value] }, reviewThreads: { totalCount: 0, nodes: [] }, activityTimeline: { nodes: [] } })] } }), null, at).dashboard;
+  observePrActivity(activity, marks, snapshot("2026-01-01T00:00:01.000Z", comment(null, null)));
+  assert.deepEqual(observePrActivity(activity, marks, snapshot("2026-01-01T00:00:03.000Z", comment("2026-01-01T00:00:02.000Z", "me"))), []);
+  assert.equal(observePrActivity(activity, marks, snapshot("2026-01-01T00:00:05.000Z", comment("2026-01-01T00:00:04.000Z", "bob"))).length, 1);
 });
 
 test("closed searches are org-scoped, bounded to 30 days, and use valid commit rollup fields", () => {
@@ -233,7 +264,7 @@ test("diff announces only new transitions", () => {
   const d1 = buildDashboard(
     data({
       authored: { nodes: [node("a", { mergeable: "CONFLICTING", statusCheckRollup: { state: "FAILURE" } })] },
-      review: { nodes: [node("r", { author: { login: "mira" }, timelineItems: { nodes: [{ createdAt: "t1", actor: { login: "mira" } }] } })] },
+      review: { nodes: [node("r", { author: { login: "mira" }, timelineItems: { nodes: [{ createdAt: "t1", actor: { login: "mira" }, requestedReviewer: { login: "me" } }] } })] },
       merged: { nodes: [node("m")] },
     }),
     d0,
@@ -290,6 +321,20 @@ test("token resolution", async () => {
   assert.ok("error" in missing && missing.error === "gh-missing");
 });
 
+test("bounded dashboard searches preserve the last good list when one search fails", async () => {
+  const previous = buildDashboard(data({ review: { nodes: [node("r")] } }), null).dashboard;
+  const aliases: string[] = [];
+  const result = await fetchDashboard("token", { previous, transport: async (_token, _query, variables) => {
+    const alias = Object.keys(variables)[0];
+    aliases.push(alias);
+    if (alias === "review") throw new Error("offline");
+    return { status: 200, headers: {}, body: { data: data() } };
+  } });
+  assert.equal(aliases.length, 7);
+  assert.equal(result.partial, true);
+  assert.equal(result.dashboard.reviewRequests[0].id, "r");
+});
+
 test("poller: fresh start is quiet, no-auth reports error, rate limit pauses", async () => {
   let saved: string[] = [];
   const payload = data({
@@ -325,6 +370,96 @@ test("poller: fresh start is quiet, no-auth reports error, rate limit pauses", a
   assert.equal((await limited.refresh()).error?.code, "rate-limited");
   await limited.refresh();
   assert.equal(n, 1);
+});
+
+test("poller baselines tracked activity and summarizes a multi-PR batch without titles", async () => {
+  const activity: PrActivityData = { accounts: {} };
+  const marks: Record<string, string> = {};
+  let now = Date.parse("2026-01-01T00:00:01.000Z");
+  const item = (id: string, number: number, comments: unknown[] = []) => node(id, { number, title: `Secret title ${number}`,
+    comments: { totalCount: comments.length, nodes: comments, pageInfo: { hasPreviousPage: false } },
+    reviewThreads: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } },
+  });
+  let authored = [item("p1", 1), item("p2", 2)];
+  const poller = new PrPoller({
+    now: () => now, resolveToken: async () => ({ token: "t", source: "x" }),
+    transport: async () => ({ status: 200, headers: {}, body: { data: data({ authored: { nodes: authored } }) } }),
+    deploymentTracker: { enrich: async (_token, dashboard) => dashboard },
+    trackActivity: async (dashboard) => observePrActivity(activity, marks, dashboard),
+  });
+  const announcements: string[] = [];
+  poller.on("announce", (items) => announcements.push(...items.map((entry) => entry.text)));
+  const first = await poller.refresh();
+  assert.equal(first.mine[0].activityRevision, 0);
+  assert.deepEqual(announcements, []);
+  now += 3000;
+  const comment = (id: string) => ({ id, createdAt: "2026-01-01T00:00:02.000Z", updatedAt: "2026-01-01T00:00:02.000Z", author: { login: "bob" }, bodyText: "private comment" });
+  authored = [item("p1", 1, [comment("c1")]), item("p2", 2, [comment("c2")])];
+  const next = await poller.refresh();
+  assert.equal(next.mine[0].activityRevision, 1);
+  assert.deepEqual(announcements, ["2 PRs: comments"]);
+  assert.doesNotMatch(JSON.stringify(activity), /Secret title|private comment/);
+});
+
+test("repository scope is applied before deployment and activity tracking", async () => {
+  const one = node("p1", { number: 1, repository: { nameWithOwner: "o/one" } });
+  const two = node("p2", { number: 2, repository: { nameWithOwner: "o/two" } });
+  const payload = data({ authored: { nodes: [one, two] } });
+  let enrichedRepos: string[] = [];
+  let observedRepos: string[] = [];
+  const poller = new PrPoller({
+    resolveToken: async () => ({ token: "t", source: "x" }),
+    transport: async () => ({ status: 200, headers: {}, body: { data: payload } }),
+    loadRepositoryFilter: async () => ["o/one"],
+    deploymentTracker: { enrich: async (_token, d) => { enrichedRepos = d.mine.map((item) => item.repo); return d; } },
+    trackActivity: async (d) => { observedRepos = d.mine.map((item) => item.repo); return []; },
+  });
+  const dashboard = await poller.refresh();
+  assert.deepEqual(dashboard.mine.map((item) => item.repo), ["o/one"]);
+  assert.deepEqual(enrichedRepos, ["o/one"]);
+  assert.deepEqual(observedRepos, ["o/one"]);
+  assert.deepEqual(poller.availableRepositories, ["o/one", "o/two"]);
+});
+
+test("a changed scope discards an in-flight poll before activity is tracked or published", async () => {
+  let started!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  let tracked = 0;
+  let published = 0;
+  const poller = new PrPoller({
+    resolveToken: async () => ({ token: "t", source: "x" }),
+    transport: async () => { if (++calls === 1) { started(); await blocked; } return { status: 200, headers: {}, body: { data: data() } }; },
+    deploymentTracker: { enrich: async (_token, d) => d },
+    trackActivity: async () => { tracked++; return []; },
+  });
+  poller.on("dashboard", () => { published++; });
+  const old = poller.refresh();
+  await entered;
+  poller.invalidateScope();
+  const updated = poller.refreshScope();
+  release();
+  await old;
+  await updated;
+  assert.equal(tracked, 1);
+  assert.equal(published, 1);
+});
+
+test("poller restores a retained merged PR outside the normal closed search", async () => {
+  const old = node("old", { number: 42, state: "MERGED", mergedAt: "2025-01-02T00:00:00Z", closedAt: "2025-01-02T00:00:00Z", mergeCommit: { oid: "sha" } });
+  const poller = new PrPoller({
+    resolveToken: async () => ({ token: "t", source: "x" }),
+    loadTracked: async () => [{ repo: "o/r", number: 42, mergeSha: "sha", mergedAt: "2025-01-02T00:00:00Z" }],
+    transport: async (_token, query) => query.includes("RetainedPullRequests")
+      ? { status: 200, headers: {}, body: { data: { r0: { pullRequest: old } } } }
+      : { status: 200, headers: {}, body: { data: data() } },
+    deploymentTracker: { enrich: async (_token, d) => d },
+  });
+  const dashboard = await poller.refresh();
+  assert.deepEqual(dashboard.closed.map((item) => item.number), [42]);
+  assert.equal(dashboard.trackingIncomplete, false);
 });
 
 test("demo dashboard is consistent", () => {

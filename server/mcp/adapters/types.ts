@@ -5,11 +5,19 @@ export interface AdapterResult {
   signals: Signal[];
   /** Set when only part of the data could be read; the connector then shows as partial, never as all clear. */
   partial?: string;
+  /** Projects discovered by a connector, including those with no matching work items. */
+  availableProjects?: string[];
 }
 
 export interface AdapterContext {
   connectorId: string;
   now: number;
+  /** Null or undefined monitors every available project. */
+  allowedProjects?: string[] | null;
+  /** Previously tracked work items that may need one final reassignment check. */
+  retainedWork?: { project: string; id: number; sourceRevision: number }[];
+  /** Shared per-poll budget for resolving older work item revisions. */
+  historyBudget?: { remaining: number };
 }
 
 /**

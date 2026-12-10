@@ -210,8 +210,21 @@ export class Graveyard {
     const { slot, evict } = chooseSlot(standing, MAX_GRAVES);
     if (evict) this.dismiss(this.stones.find((stone) => stone.record.id === evict.id));
     this.serial += 1;
-    this.place(recordFromAgent(agent, slot, now, this.serial), true);
+    const record = recordFromAgent(agent, slot, now, this.serial);
+    this.place(record, true);
     this.write();
+    if ((agent.harness ?? "opencode") === "opencode" && agent.lastOutcomeAt) {
+      const params = new URLSearchParams({ sessionId: agent.sessionId, at: String(agent.lastOutcomeAt) });
+      void fetch(`/api/grave-context?${params}`).then(async (response) => {
+        if (!response.ok) return;
+        const details = await response.json();
+        const stone = this.stones.find((item) => item.record.id === record.id && item.fading === undefined);
+        if (!stone) return;
+        stone.record.failureContext = details;
+        this.write();
+        window.dispatchEvent(new CustomEvent("gitkeep-grave-context", { detail: { id: record.id, context: details } }));
+      }).catch(() => undefined);
+    }
   }
 
   private hitArea() {

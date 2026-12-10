@@ -61,7 +61,7 @@ function SessionRow({ session, onRename, onDelete, showDay }: { session: Session
         ? <textarea className="pom-notes" value={notes} maxLength={1000} onChange={(event) => setNotes(event.target.value)} placeholder="Notes" aria-label="Session notes" />
         : session.notes && <p className="pom-session-notes">{session.notes}</p>}
       {session.agents.length > 0 && (
-        <p className="pom-session-agents"><Bot size={12} />{session.agents.map((agent) => `${agent.name}${agent.model ? ` · ${agent.model.split("/").pop()}` : ""}`).join(", ")}</p>
+        <p className="pom-session-agents"><Bot size={12} />{session.agents.map((agent) => `${agent.name}${agent.sessionTitle ? ` “${agent.sessionTitle}”` : ""}${agent.model ? ` · ${agent.model.split("/").pop()}` : ""}`).join(", ")}</p>
       )}
     </article>
   );
@@ -178,7 +178,7 @@ export function ReportsTab({ sessions }: { sessions: SessionRecord[] }) {
         </div>
         <div>
           <h4 className="pom-subhead">With agents <small>{report.withAgents} of {report.sessions} sessions</small></h4>
-          {report.byAgent.length ? report.byAgent.slice(0, 8).map((item) => <div key={`${item.harness}${item.name}${item.model}`} className="pom-line"><span><Bot size={12} />{item.name}{item.model ? <em> {item.model.split("/").pop()}</em> : null}</span><span>{item.sessions} · {formatDuration(item.focusMs)}</span></div>) : <p className="pom-empty">No agents were at work during these sessions.</p>}
+          {report.byAgent.length ? report.byAgent.slice(0, 8).map((item) => <div key={`${item.harness}${item.name}${item.model}`} className="pom-line"><span><Bot size={12} />{item.name}{item.sessionTitle ? <em> “{item.sessionTitle}”</em> : null}{item.model ? <em> {item.model.split("/").pop()}</em> : null}</span><span>{item.sessions} · {formatDuration(item.focusMs)}</span></div>) : <p className="pom-empty">No agents were at work during these sessions.</p>}
         </div>
       </div>
       <div className="pom-actions">
@@ -225,12 +225,12 @@ export function AudioTab({ prefs, setPrefs, villageMusicOn, soundEnabled, onTogg
     <div className="pom-audio">
       <div className="pom-toggle-row">
         <div><strong>Village music</strong><small>The background score. Bells, barks, the timekeeper, the choral girl and agent sounds are not affected.</small></div>
-        <button role="switch" aria-checked={villageMusicOn} className={`pom-switch ${villageMusicOn ? "on" : ""}`} onClick={onToggleVillageMusic}><i /></button>
+        <button role="switch" aria-label="Village music" aria-checked={villageMusicOn} className={`pom-switch ${villageMusicOn ? "on" : ""}`} onClick={onToggleVillageMusic}><i /></button>
       </div>
-      {!soundEnabled && <p className="pom-hint">Village sound is off. Use the speaker button in the top bar to hear the village music, phase chimes and announcements.</p>}
+      {!soundEnabled && <p className="pom-hint">Village sound is off. Enable it in Settings or use the speaker button in the village dock to hear music, phase chimes and announcements.</p>}
       <div className="pom-toggle-row">
         <div><strong>Pomodoro music</strong><small>Plays while a session is running, separately from the village.</small></div>
-        <button role="switch" aria-checked={prefs.musicOn} className={`pom-switch ${prefs.musicOn ? "on" : ""}`} onClick={() => setPrefs({ musicOn: !prefs.musicOn })}><i /></button>
+        <button role="switch" aria-label="Pomodoro music" aria-checked={prefs.musicOn} className={`pom-switch ${prefs.musicOn ? "on" : ""}`} onClick={() => setPrefs({ musicOn: !prefs.musicOn })}><i /></button>
       </div>
       <div className={prefs.musicOn ? "" : "pom-disabled"}>
         <label className="pom-check">
