@@ -16,6 +16,7 @@ export const ACTIVITY_TONE: Record<AgentActivity, number> = {
   compacting: 0x9ab0c8,
   working: 0x8eaa77,
   permission: 0xff7b5c,
+  sleeping: 0x9aa9bd,
 };
 
 export const ACTIVITY_LABEL: Record<AgentActivity, string> = {
@@ -32,6 +33,7 @@ export const ACTIVITY_LABEL: Record<AgentActivity, string> = {
   compacting: "Tidying memory",
   working: "Working",
   permission: "Needs approval",
+  sleeping: "Sleeping",
 };
 
 type Dir = [number, number, number];
@@ -169,6 +171,14 @@ export function poseFor(activity: AgentActivity, t: number): PoseResult | null {
           ...arm("left", [0.2, -0.95, 0.1], [0.1, -1, 0.15]),
         ],
         head: [0, 0.95, 0.2],
+      };
+    case "sleeping":
+      return {
+        aims: [
+          ...arm("right", [0.8, 0.25, 0.05], [-0.25, 0.9, 0.1]),
+          ...arm("left", [0.1, -0.7, 0.2], [-0.1, -0.9, 0]),
+        ],
+        head: [0.2 + 0.04 * wave(t, 1.4), 0.65, -0.7],
       };
     case "working":
       return {

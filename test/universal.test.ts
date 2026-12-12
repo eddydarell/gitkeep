@@ -27,6 +27,12 @@ test("universal view includes active agents across realms and labels unknowns", 
   assert.equal(realmName(villages, "deleted"), "Unknown realm");
 });
 
+test("universal view keeps a completed parent while a subagent is active", () => {
+  const parent = { ...agent("parent", "v1", "complete") };
+  const child = { ...agent("child", "v1"), parentSessionId: parent.sessionId };
+  assert.deepEqual(universalAgents([parent, child], villages, "v1").map(({ id }) => id), ["parent", "child"]);
+});
+
 test("OpenCode reconciliation discovers paginated sessions and matches their own directories", async () => {
   const calls: Array<string | undefined> = [];
   const source = {

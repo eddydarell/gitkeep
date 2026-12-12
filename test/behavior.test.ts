@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
-import { agentActivity, escapeDestination, groundDistance, visibleInVillage } from "../src/scene/Behavior.js";
+import { agentActivity, escapeDestination, groundDistance, visibleInVillage, waitingForSubagents } from "../src/scene/Behavior.js";
 import { reconciledAgentState, stateForEvent } from "../server/privacy.js";
 import type { Agent } from "../src/types.js";
 
@@ -43,8 +43,14 @@ test("OpenCode tool and skill events drive activity without ending execution", (
 
 test("finished agents disappear while idle agents and villagers remain", () => {
   const agent: Agent = { id: "a", sessionId: "a", name: "A", role: "Coder", state: "idle", kind: "agent", color: "#fff" };
+  const subagent: Agent = { id: "b", sessionId: "b", parentSessionId: "a", name: "B", role: "Coder", state: "working", kind: "agent", color: "#fff" };
   assert.equal(visibleInVillage(agent), true);
   assert.equal(visibleInVillage({ ...agent, state: "complete" }), false);
+  assert.equal(visibleInVillage({ ...agent, state: "complete" }, [subagent]), true);
+  assert.equal(waitingForSubagents({ ...agent, state: "complete" }, [subagent]), true);
+  assert.equal(waitingForSubagents(agent, [subagent]), true);
+  assert.equal(waitingForSubagents({ ...agent, state: "complete" }, [{ ...subagent, state: "complete" }]), false);
+  assert.equal(agentActivity({ ...agent, waitingForSubagents: true }), "sleeping");
   assert.equal(visibleInVillage({ ...agent, state: "complete", kind: "villager" }), true);
   assert.equal(visibleInVillage({ ...agent, state: "working" }), true);
   assert.equal(reconciledAgentState(false, false), "complete");

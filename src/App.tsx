@@ -144,7 +144,7 @@ const ENCOUNTERS: Array<{ trigger: WildlifeTrigger; label: string; hostile?: boo
 ];
 const ACTIVITY_ICONS: Record<AgentActivity, LucideIcon> = {
   idle: MoonIcon, thinking: Brain, writing: PenLine, reading: BookOpen, editing: Hammer, shell: Terminal, web: Globe,
-  todo: ListChecks, skill: Sparkles, subagent: GitFork, compacting: Archive, working: Cog, permission: ShieldAlert,
+  todo: ListChecks, skill: Sparkles, subagent: GitFork, compacting: Archive, working: Cog, permission: ShieldAlert, sleeping: MoonIcon,
 };
 
 interface PanelState { agents: boolean; chronicle: boolean; dock: boolean; hidden: boolean }
@@ -180,7 +180,7 @@ const ACTIVITY_PHRASE: Record<AgentActivity, string> = {
   idle: "is resting", thinking: "is thinking", writing: "is writing a reply", reading: "is reading the codebase",
   editing: "is editing code", shell: "is running a command", web: "is browsing the web", todo: "is updating the plan",
   skill: "is casting a skill", subagent: "is summoning an apprentice", compacting: "is tidying its memory",
-  working: "is working", permission: "is waiting for your approval",
+  working: "is working", permission: "is waiting for your approval", sleeping: "is sleeping while its apprentices work",
 };
 
 /** Plain-language description of an event, built only from its neutral activity. */
@@ -366,10 +366,15 @@ function App() {
   const workHasIssues = signals.board.problems.length > 0 || signals.board.connectors.some((connector) => connector.enabled && !["connected", "connecting"].includes(connector.state));
   useEffect(() => { sceneRef.current?.setPrDashboard(prs.dashboard); }, [prs.dashboard]);
   const agents = useMemo(() => {
-    if (!universalMode && (modeIsDemo || selectedVillage.demo)) return [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])].filter(visibleInVillage);
+    if (!universalMode && (modeIsDemo || selectedVillage.demo)) {
+      const demo = [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])];
+      return demo.filter((agent) => visibleInVillage(agent, demo));
+    }
+    const allAgents = snapshot?.agents ?? [];
+    const scoped = allAgents.filter((agent) => agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path));
     const monitored = universalMode
-      ? universalAgents(snapshot?.agents ?? [], villages, selectedVillage.id)
-      : (snapshot?.agents ?? []).filter((agent) => visibleInVillage(agent) && (agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path)));
+      ? universalAgents(allAgents, villages, selectedVillage.id)
+      : scoped.filter((agent) => visibleInVillage(agent, scoped));
     const residents = DEMO_AGENTS.filter((agent) => agent.kind === "villager").map((agent) => ({
       ...agent,
       id: `${selectedVillage.id}-${agent.id}`,

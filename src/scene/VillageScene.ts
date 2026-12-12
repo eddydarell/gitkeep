@@ -10,7 +10,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { Agent, AgentActivity } from "../types";
 import { assetForAgent, SCORCHED_TREE_MODEL, VILLAGE_KIT, WILLOW_MODEL } from "./AssetRegistry";
 import { UNIT_OVERRIDES_EVENT } from "./unitOverrides";
-import { agentActivity, visibleInVillage } from "./Behavior";
+import { agentActivity, visibleInVillage, waitingForSubagents } from "./Behavior";
 import { VillageNavigation } from "./Navigation";
 import { NavGrid, type NavSource, type Vec2 } from "./nav/NavGrid";
 import { boxTriangles, extractNavSource, fallbackNavSource } from "./nav/extract";
@@ -112,7 +112,7 @@ const STATIONS: Partial<Record<AgentActivity, string>> = {
 
 const TONE: Record<AgentActivity, NonNullable<LabelSpec["chipTone"]>> = {
   idle: "idle", thinking: "thinking", writing: "working", reading: "working", editing: "working", shell: "working",
-  web: "web", todo: "working", skill: "skill", subagent: "skill", compacting: "working", working: "working", permission: "attention",
+  web: "web", todo: "working", skill: "skill", subagent: "skill", compacting: "working", working: "working", permission: "attention", sleeping: "idle",
 };
 
 export interface SceneHandle {
@@ -845,6 +845,12 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (actor.mode === "leaving") return activity;
     const stable = simTime - actor.activitySince;
     const wantsStation = Boolean(STATIONS[activity]);
+    if (activity === "sleeping") {
+      actor.atStation = false;
+      if (actor.moving) loco.stop(actor);
+      actor.speed = 0;
+      return activity;
+    }
     if (actor.foreign) {
       if (actor.apprentice && actor.parentActorId && !actor.moving) {
         const parent = actors.get(actor.parentActorId);
@@ -1067,7 +1073,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   }
 
   function syncAgents(agents: Agent[], showTransientEffects = true) {
-    const visible = agents.filter(visibleInVillage);
+    const visible = agents.filter((agent) => visibleInVillage(agent, agents));
     const ids = new Set(visible.map((agent) => agent.id));
     actors.forEach((actor) => {
       if (actor.worldActor || actor.soldier || actor.resident || actor.ambient || ids.has(actor.id)) return;
@@ -1089,6 +1095,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         const previousState = existing.state;
         const target = existing as unknown as Record<string, unknown>;
         AGENT_FIELDS.forEach((field) => { target[field] = agent[field]; });
+        existing.waitingForSubagents = waitingForSubagents(agent, agents);
         const path = assetForAgent(existing, random);
         if (modelPaths.get(existing) !== path) reskinners.get(existing)?.(path);
         if (existing.kind === "agent") {
@@ -1132,6 +1139,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         }
       }
       const created = spawnActor(agent, { fadeIn: showTransientEffects && agent.kind === "agent" });
+      created.waitingForSubagents = waitingForSubagents(agent, agents);
       if (created.kind === "agent") {
         const slot = agentSlot(created);
         created.slot = slot ?? undefined;

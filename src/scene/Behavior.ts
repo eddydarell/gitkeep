@@ -2,8 +2,13 @@ import * as THREE from "three";
 import { activityForAgent } from "../activity";
 import type { Agent, AgentActivity } from "../types";
 
-export function visibleInVillage(agent: Agent) {
-  return agent.kind !== "agent" || agent.state !== "complete";
+export function waitingForSubagents(agent: Agent, agents: readonly Agent[]) {
+  return agent.kind === "agent" && (agent.state === "idle" || agent.state === "complete") &&
+    agents.some((child) => child.kind === "agent" && child.parentSessionId === agent.sessionId && ["thinking", "working", "attention"].includes(child.state));
+}
+
+export function visibleInVillage(agent: Agent, agents: readonly Agent[] = []) {
+  return agent.kind !== "agent" || agent.state !== "complete" || waitingForSubagents(agent, agents);
 }
 
 export function groundDistance(a: THREE.Vector3, b: THREE.Vector3) {
@@ -23,6 +28,6 @@ export function escapeDestination(position: THREE.Vector3, threat: THREE.Vector3
     !best || groundDistance(position, point) < groundDistance(position, best) ? point : best, null)?.clone() ?? null;
 }
 
-export function agentActivity(agent: Agent): AgentActivity {
-  return activityForAgent(agent);
+export function agentActivity(agent: Agent & { waitingForSubagents?: boolean }): AgentActivity {
+  return agent.waitingForSubagents ? "sleeping" : activityForAgent(agent);
 }

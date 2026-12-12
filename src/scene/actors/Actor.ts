@@ -87,6 +87,7 @@ export interface Actor extends Agent {
   oneShotUntil?: number;
   activitySince: number;
   atStation: boolean;
+  waitingForSubagents?: boolean;
   slot?: Vec2;
   leaveDeadline?: number;
 

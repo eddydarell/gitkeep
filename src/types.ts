@@ -14,7 +14,8 @@ export type AgentActivity =
   | "subagent"
   | "compacting"
   | "working"
-  | "permission";
+  | "permission"
+  | "sleeping";
 
 export interface TokenCounts {
   input: number;
