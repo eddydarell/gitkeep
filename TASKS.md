@@ -11,13 +11,13 @@ Start with sections 1–2. Then build sections 3 and 4 in parallel. Connect them
 - [x] Choose a supported Node version and canonical package manager. Reconcile `package-lock.json` and `bun.lock` with `package.json`; verify a reproducible clean install before documenting `npm ci` as the default. npm CI install verified on macOS; the matrix covers other platforms.
 - [ ] Test the browser app on Linux, Windows and macOS with Git and Node, empty user data, no `.env`, no global agent tools and no configured repositories. Check paths containing spaces, case-sensitive imports, occupied ports and platform-specific shell commands.
 - [x] Ship a deterministic demo workspace with fictional repos, quests, agent events, reviews, calendar items and deployment failures. Provide reset and offline demo options. Never contact a real account in demo mode.
-- [ ] Discover optional tools at runtime. Explain missing capabilities in Settings and keep unrelated features usable. Store machine paths, executable overrides and account details outside the repository.
+- [x] Discover optional tools at runtime, explain missing capabilities in Settings and keep unrelated demo/work features usable. Repository paths and account settings live in user-local storage outside the checkout.
 - [x] Add GitHub Actions for clean install, `npm test`, `npm run build` and a demo startup smoke test on all three operating systems. Use temporary data directories, fake adapters and no secrets on pull requests.
 - [x] Add a sanitized `.env.example`, `.gitignore` coverage and private vulnerability reporting guidance.
 - [ ] Complete a secret/PII/history and third-party asset rights audit before public release. Rotate any exposed secrets and remove or replace assets without clear redistribution rights.
 - [ ] Choose a code license with the owner. Document third-party licenses separately, including existing models, music, sounds and fonts. Replace or exclude anything without clear distribution rights.
 - [x] Add `CONTRIBUTING.md`, setup/troubleshooting instructions, issue and PR templates, demo screenshots and a short architecture map.
-- [ ] Verify the contributor setup on a second machine or clean VM.
+- [ ] Verify the contributor setup on a second machine or clean VM. An isolated fresh clone in a path containing spaces and a new home passed `npm ci`, tests, build and smoke; another machine/VM is still needed.
 - [ ] Keep the web app independently runnable. Audit the current macOS Tauri packaging, bundled Node runtime and native APIs before offering Windows/Linux builds. Smoke-test each advertised OS/architecture, updates, shutdown and uninstall in CI or on clean machines.
 
 ## 2. Set performance and accessibility requirements
