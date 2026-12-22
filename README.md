@@ -170,7 +170,7 @@ The clock above the **Agents** panel (or `P`) opens the Pomodoro panel: **Timer*
 
 A lyre stands beside the town hall. Click it to open Spotify: play songs in the village itself (a "Gitkeep Village" device made with the [Web Playback SDK](https://developer.spotify.com/documentation/web-playback-sdk/tutorials/getting-started)), or control any other Spotify device on your account. While music plays, notes float up from the lyre and the village's own background music pauses.
 
-Put your Spotify app's credentials in `.env` (git-ignored):
+Copy `.env.example` to `.env` (git-ignored) and fill in your Spotify app's credentials:
 
 ```
 SPOTIFY_CLIENT_ID=...

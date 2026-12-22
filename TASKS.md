@@ -13,7 +13,8 @@ Start with sections 1–2. Then build sections 3 and 4 in parallel. Connect them
 - [x] Ship a deterministic demo workspace with fictional repos, quests, agent events, reviews, calendar items and deployment failures. Provide reset and offline demo options. Never contact a real account in demo mode.
 - [ ] Discover optional tools at runtime. Explain missing capabilities in Settings and keep unrelated features usable. Store machine paths, executable overrides and account details outside the repository.
 - [x] Add GitHub Actions for clean install, `npm test`, `npm run build` and a demo startup smoke test on all three operating systems. Use temporary data directories, fake adapters and no secrets on pull requests.
-- [ ] Audit tracked files and history for credentials, personal data, absolute paths and redistribution rights before making the repo public. Rotate any exposed secrets. Add sanitized configuration examples, `.gitignore` coverage and a private vulnerability reporting process.
+- [x] Add a sanitized `.env.example`, `.gitignore` coverage and private vulnerability reporting guidance.
+- [ ] Complete a secret/PII/history and third-party asset rights audit before public release. Rotate any exposed secrets and remove or replace assets without clear redistribution rights.
 - [ ] Choose a code license with the owner. Document third-party licenses separately, including existing models, music, sounds and fonts. Replace or exclude anything without clear distribution rights.
 - [x] Add `CONTRIBUTING.md`, setup/troubleshooting instructions, issue and PR templates, demo screenshots and a short architecture map.
 - [ ] Verify the contributor setup on a second machine or clean VM.
@@ -77,7 +78,8 @@ Free low-poly candidates found in the Polyfork catalog. Links identify assets fo
 
 - [x] Inspect the village and Storybook Sandbox kit contracts and shortlist the free 12 × 12 m palace keep, tower and wall for the castle prototype. Both kits use metre-scale assets; the Storybook wall sections have flat end joints. Polyfork permits redistribution of free GLB meshes under [CC BY 4.0](https://polyfork.dev/licensing), with asset credit and a note of changes.
 - [ ] Inspect the remaining candidate assets and their kit contracts before placement. Check grid, connectors, ground origin, visual style and real scale. Preview the assembled castle against the village from normal gameplay angles.
-- [ ] Record source URL, author, license, attribution, redistribution terms, checksum and optimization steps in an asset manifest. Confirm public GitHub redistribution and desktop bundling separately. Free download alone does not establish either right.
+- [x] Record the Starkeeper source, creator, license, attribution, redistribution terms, checksums and optimization steps in `assets/ASSET_MANIFEST.md`.
+- [ ] Audit remaining bundled models, audio and fonts; confirm public GitHub and desktop redistribution rights separately. Free download alone does not establish either right.
 - [ ] For approved assets, extend `npm run optimize:models` and `src/scene/AssetRegistry.ts`. Keep runtime files small, avoid duplicate binaries and provide local fallbacks. Ensure the default experience requires no Polyfork MCP, account or live CDN.
 - [ ] Inspect skeletons and animations before adding characters to `src/scene/unitCatalog.ts`. Verify Idle, Walk and Run, retarget if permitted, and check foot placement, equipment, hit areas and existing override tests.
 

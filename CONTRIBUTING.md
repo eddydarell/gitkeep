@@ -38,4 +38,6 @@ For rendering changes, record the viewport, quality profile, startup time, FPS, 
 
 Use the [bug report](.github/ISSUE_TEMPLATE/bug_report.md) or [feature request](.github/ISSUE_TEMPLATE/feature_request.md) form when opening an issue. Pull requests use the checklist in `.github/PULL_REQUEST_TEMPLATE.md`.
 
-Before adding an asset, verify its license allows redistribution in a public repository and a desktop app, and record attribution. Do not include real credentials or private content in tests.
+For a security concern, follow the private reporting instructions in [`SECURITY.md`](SECURITY.md); do not open a public issue with exploit details.
+
+Before adding an asset, verify its license allows redistribution in a public repository and a desktop app, and record attribution in [`assets/ASSET_MANIFEST.md`](assets/ASSET_MANIFEST.md). Do not include real credentials or private content in tests. `.env.example` contains placeholders only; keep real values in ignored local configuration or the process environment.

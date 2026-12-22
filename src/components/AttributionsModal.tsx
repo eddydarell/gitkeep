@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { ArrowLeft, ArrowUpRight, AlertTriangle, Heart, X } from "lucide-react";
-import { MODELS_NOTE, MUSIC_ATTRIBUTIONS, PIXABAY_SFX_URL, SOUND_ATTRIBUTIONS } from "../attributions";
+import { MODEL_ATTRIBUTIONS, MODELS_NOTE, MUSIC_ATTRIBUTIONS, PIXABAY_SFX_URL, SOUND_ATTRIBUTIONS } from "../attributions";
 
 function ExtLink({ href, children }: { href: string; children: React.ReactNode }) {
   return <a href={href} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={11} /></a>;
@@ -56,6 +56,16 @@ export function AttributionsModal({ onBack, onClose }: { onBack: () => void; onC
         </ul>
 
         <h3 className="attr-section">3D models &amp; assets</h3>
+        <ul className="attr-list">
+          {MODEL_ATTRIBUTIONS.map((item) => (
+            <li className="attr-item" key={item.file}>
+              <div className="attr-title"><strong>{item.title}</strong></div>
+              <small>by <ExtLink href={item.sourceUrl}>Polyfork</ExtLink> · <ExtLink href={item.licenceUrl}>{item.licence}</ExtLink></small>
+              <small>{item.changes}</small>
+              <small className="attr-meta">{item.file}</small>
+            </li>
+          ))}
+        </ul>
         <p className="attr-note">{MODELS_NOTE}</p>
       </section>
     </div>
