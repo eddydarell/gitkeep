@@ -20,6 +20,8 @@ NODE_ENV=production npm start
 
 New installations start in the fictional demo village. Select a real repository from the realm menu to enter live mode; selecting the demo village pauses GitHub, work-connector, mail/calendar, Spotify, and agent monitoring. The selected mode is saved locally. **Settings → General → Demo workspace** resets the demo fixtures and returns to offline mode. Integration credentials and preferences can still be configured in Settings, but account connections and polling resume only in live mode.
 
+![GitKeep's fictional demo village with the agent, Chronicle and work panels open](docs/screenshots/demo-village.png)
+
 To force a process to remain offline even when its saved mode is live, set `GITKEEP_OFFLINE_DEMO=1` before starting it:
 
 ```sh

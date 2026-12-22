@@ -15,7 +15,8 @@ Start with sections 1–2. Then build sections 3 and 4 in parallel. Connect them
 - [x] Add GitHub Actions for clean install, `npm test`, `npm run build` and a demo startup smoke test on all three operating systems. Use temporary data directories, fake adapters and no secrets on pull requests.
 - [ ] Audit tracked files and history for credentials, personal data, absolute paths and redistribution rights before making the repo public. Rotate any exposed secrets. Add sanitized configuration examples, `.gitignore` coverage and a private vulnerability reporting process.
 - [ ] Choose a code license with the owner. Document third-party licenses separately, including existing models, music, sounds and fonts. Replace or exclude anything without clear distribution rights.
-- [ ] Add `CONTRIBUTING.md`, setup/troubleshooting instructions, issue and PR templates, demo screenshots and a short architecture map. Verify the instructions on a second machine or clean VM.
+- [x] Add `CONTRIBUTING.md`, setup/troubleshooting instructions, issue and PR templates, demo screenshots and a short architecture map.
+- [ ] Verify the contributor setup on a second machine or clean VM.
 - [ ] Keep the web app independently runnable. Audit the current macOS Tauri packaging, bundled Node runtime and native APIs before offering Windows/Linux builds. Smoke-test each advertised OS/architecture, updates, shutdown and uninstall in CI or on clean machines.
 
 ## 2. Set performance and accessibility requirements

@@ -29,10 +29,13 @@ For rendering changes, record the viewport, quality profile, startup time, FPS, 
 
 ## Architecture
 
+- See [`docs/architecture.md`](docs/architecture.md) for a component and data-flow map.
 - `src/`: React interface, local state and scene controllers.
 - `src/scene/`: Three.js world, navigation, actors and quality controls.
 - `server/`: local bridge, integrations, storage and provider adapters.
 - `assets/` and `public/`: source and runtime models, audio and other assets.
 - `test/`: Node tests; `scripts/`: build and smoke-test helpers.
+
+Use the [bug report](.github/ISSUE_TEMPLATE/bug_report.md) or [feature request](.github/ISSUE_TEMPLATE/feature_request.md) form when opening an issue. Pull requests use the checklist in `.github/PULL_REQUEST_TEMPLATE.md`.
 
 Before adding an asset, verify its license allows redistribution in a public repository and a desktop app, and record attribution. Do not include real credentials or private content in tests.
