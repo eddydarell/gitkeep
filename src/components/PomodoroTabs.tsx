@@ -1,8 +1,8 @@
 import { Bot, ChevronLeft, ChevronRight, Download, ExternalLink, FolderOpen, Pencil, RefreshCw, Trash2, X, Check, SkipForward } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
-  KIND_LABEL, SESSION_KINDS, buildReport, dayTotals, formatDuration, localDay, parseMusicLink, rangeBounds, shiftAnchor, toCsv,
-  type ReportRange, type SessionKind, type SessionRecord,
+  KIND_LABEL, POMODORO_MUSIC_PRESETS, SESSION_KINDS, buildReport, dayTotals, formatDuration, localDay, musicLinkForPreset, parseMusicLink, rangeBounds, shiftAnchor, toCsv,
+  type PomodoroMusicPreset, type ReportRange, type SessionKind, type SessionRecord,
 } from "../pomodoro";
 import type { MusicLibrary } from "../pomodoroApi";
 import { setMusicFolder } from "../pomodoroApi";
@@ -211,7 +211,8 @@ interface AudioTabProps {
 export function AudioTab({ prefs, setPrefs, villageMusicOn, soundEnabled, onToggleVillageMusic, library, current, error, onReload, onNext, runActive, spotify, onOpenSpotify }: AudioTabProps) {
   const [folder, setFolder] = useState("");
   const [folderError, setFolderError] = useState("");
-  const link = useMemo(() => (prefs.musicLink ? parseMusicLink(prefs.musicLink) : null), [prefs.musicLink]);
+  const musicUrl = musicLinkForPreset(prefs.musicPreset, prefs.musicLink);
+  const link = useMemo(() => (musicUrl ? parseMusicLink(musicUrl) : null), [musicUrl]);
   const nowPlaying = library?.tracks.find((track) => track.id === current)?.name;
   const useFolder = async (dir: string | null) => {
     const result = await setMusicFolder(dir);
@@ -277,14 +278,22 @@ export function AudioTab({ prefs, setPrefs, villageMusicOn, soundEnabled, onTogg
           </div>
         ) : (
           <div className="pom-folder">
-            <div className="pom-input-row">
+            <label className="pom-field">
+              <span>Default playlist</span>
+              <select value={prefs.musicPreset} onChange={(event) => setPrefs({ musicPreset: event.target.value as PomodoroMusicPreset, musicSource: "link" })}>
+                {POMODORO_MUSIC_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+                <option value="custom">Personal link…</option>
+              </select>
+            </label>
+            <p className="pom-hint">Keyboard shortcut: [ previous · ] next preset (when this source is selected).</p>
+            {prefs.musicPreset === "custom" && <div className="pom-input-row">
               <input value={prefs.musicLink} onChange={(event) => {
                 const value = event.target.value;
-                setPrefs(parseMusicLink(value) ? { musicLink: value, musicSource: "link", musicOn: true } : { musicLink: value });
+                setPrefs(parseMusicLink(value) ? { musicPreset: "custom", musicLink: value, musicSource: "link", musicOn: true } : { musicPreset: "custom", musicLink: value });
               }} placeholder="https://www.youtube.com/watch?v=… or https://open.spotify.com/playlist/…" aria-label="Music link" />
               {link && <a className="pom-secondary" href={link.openUrl} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />Open</a>}
-            </div>
-            {prefs.musicLink && !link && <p className="pom-error" role="alert">Paste a YouTube video or playlist link, or a Spotify track, album, playlist or podcast link.</p>}
+            </div>}
+            {prefs.musicPreset === "custom" && prefs.musicLink && !link && <p className="pom-error" role="alert">Paste a YouTube video or playlist link, or a Spotify track, album, playlist or podcast link.</p>}
             {link && runActive && <p className="pom-hint">Playing from the floating clock above the church while this session runs.</p>}
             {link && !runActive && (
               <>

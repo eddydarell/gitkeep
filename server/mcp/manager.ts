@@ -61,6 +61,7 @@ export class ConnectorManager extends EventEmitter {
   private seenDirty = false;
   private seenSave: Promise<void> | null = null;
   private running = false;
+  private generation = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: ConnectorManagerOptions = {}) {
@@ -68,25 +69,28 @@ export class ConnectorManager extends EventEmitter {
     this.now = options.now ?? Date.now;
   }
 
-  async start() {
+  async start(polling = true) {
     if (this.running) return;
-    this.running = true;
+    this.running = polling;
+    const generation = ++this.generation;
     this.enabled = { ...(await this.options.loadEnabled?.()) };
     this.projectFilters = { ...(await this.options.loadProjectFilters?.()) };
     this.dismissed = { ...(await this.options.loadDismissed?.()) };
     const seen = await this.options.loadSeen?.();
     this.seen = { initialized: { ...seen?.initialized }, records: { ...seen?.records }, observations: { ...seen?.observations }, watchInitialized: { ...seen?.watchInitialized }, lastPollAt: { ...seen?.lastPollAt } };
     this.config = await (this.options.loadConfig ?? (() => loadMcpConfig(adapterIds)))();
+    if (generation !== this.generation) return;
+    this.entries.clear();
     for (const config of this.config.servers) {
       this.entries.set(config.id, {
-        config, adapter: adapters[config.adapter], connection: null, state: "connecting", signals: [], availableProjects: [], failures: 0, announcedFailure: false, pausedUntil: 0, timer: null, inflight: null,
+        config, adapter: adapters[config.adapter], connection: null, state: polling ? "connecting" : "disabled", message: polling ? undefined : "Paused while demo mode is active.", signals: [], availableProjects: [], failures: 0, announcedFailure: false, pausedUntil: 0, timer: null, inflight: null,
       });
     }
     const migration = migrateLegacyWorkKeys(this.seen, this.dismissed, this.config.servers.filter((entry) => adapters[entry.adapter].source === "azure-devops").map((entry) => ({ id: entry.id, organization: typeof entry.options.organization === "string" ? entry.options.organization : undefined })));
     if (migration.seenChanged) { this.seenDirty = true; await this.persistSeen(); }
     if (migration.dismissedChanged) { try { await this.options.saveDismissed?.(this.dismissed); } catch { /* Retry migration on the next start. */ } }
     this.entries.forEach((entry) => {
-      if (!this.isEnabled(entry)) entry.state = "disabled";
+      if (!polling || !this.isEnabled(entry)) entry.state = "disabled";
       else void this.poll(entry).finally(() => this.schedule(entry));
     });
     this.emit("board", this.board());
@@ -94,12 +98,20 @@ export class ConnectorManager extends EventEmitter {
 
   async stop() {
     this.running = false;
+    this.generation += 1;
     for (const entry of this.entries.values()) {
       if (entry.timer) clearTimeout(entry.timer);
       entry.timer = null;
       await entry.connection?.close();
       entry.connection = null;
     }
+    await Promise.allSettled([...this.entries.values()].map((entry) => entry.inflight).filter((flight): flight is Promise<void> => Boolean(flight)));
+    for (const entry of this.entries.values()) {
+      entry.signals = [];
+      entry.state = "disabled";
+      entry.message = "Paused while demo mode is active.";
+    }
+    this.emit("board", this.board());
   }
 
   private isEnabled(entry: Entry) {
@@ -125,6 +137,8 @@ export class ConnectorManager extends EventEmitter {
   }
 
   private async pollOnce(entry: Entry) {
+    const generation = this.generation;
+    const stopped = () => generation !== this.generation;
     if (!this.isEnabled(entry)) return;
     const now = this.now();
     if (entry.pausedUntil > now && entry.signals.length) return;
@@ -139,6 +153,7 @@ export class ConnectorManager extends EventEmitter {
       });
       const allowedProjects = this.projectFilters[entry.config.id] ?? null;
       const result = await entry.adapter.poll(entry.connection, entry.config.options, { connectorId: entry.config.id, now, allowedProjects, retainedWork, historyBudget: { remaining: 30 } });
+      if (stopped()) return;
       if (!this.isEnabled(entry) || JSON.stringify(allowedProjects) !== JSON.stringify(this.projectFilters[entry.config.id] ?? null)) return;
       this.seen.observations ??= {};
       const knownAtStart = new Set([...Object.keys(this.seen.observations), ...entry.signals.map((signal) => signal.key)]);
@@ -198,6 +213,7 @@ export class ConnectorManager extends EventEmitter {
       entry.failures = 0;
       entry.pausedUntil = 0;
     } catch (error) {
+      if (stopped()) return;
       if (!this.isEnabled(entry)) return;
       const failure = classify(error);
       entry.failures += 1;
@@ -239,10 +255,13 @@ export class ConnectorManager extends EventEmitter {
     if (!entry) return false;
     this.enabled[id] = enabled;
     await this.options.saveEnabled?.(id, enabled);
-    if (enabled) {
+    if (enabled && this.running) {
       entry.state = "connecting";
       entry.failures = 0;
       void this.poll(entry).finally(() => this.schedule(entry));
+    } else if (enabled) {
+      entry.state = "disabled";
+      entry.message = "Paused while demo mode is active.";
     } else {
       if (entry.timer) clearTimeout(entry.timer);
       entry.timer = null;
@@ -279,7 +298,7 @@ export class ConnectorManager extends EventEmitter {
     this.seenDirty = true;
     await this.persistSeen();
     if (entry.inflight) await entry.inflight;
-    if (this.isEnabled(entry)) await this.poll(entry);
+    if (this.running && this.isEnabled(entry)) await this.poll(entry);
     else this.emit("board", this.board());
     return true;
   }

@@ -25,6 +25,11 @@
 .pom-ring.focus .pom-ring-fill, .pom-clock.focus .pom-ring-fill { stroke: #ff8a5c; }
 .pom-ring.short-break .pom-ring-fill, .pom-clock.short-break .pom-ring-fill { stroke: #7ed99a; }
 .pom-ring.long-break .pom-ring-fill, .pom-clock.long-break .pom-ring-fill { stroke: #6fb7ff; }
+.pom-cycle-segment { transition: stroke 0.25s ease, opacity 0.25s ease; }
+.pom-cycle-segment.passed { stroke: #818cf8; }
+.pom-cycle-segment.current { stroke: #a5b4fc; filter: drop-shadow(0 0 3px rgba(129, 140, 248, 0.85)); animation: pom-cycle-glow 2.2s ease-in-out infinite; }
+.pom-cycle-segment.upcoming { stroke: var(--border-strong); opacity: 0.65; }
+@keyframes pom-cycle-glow { 50% { filter: drop-shadow(0 0 5px rgba(129, 140, 248, 1)); opacity: 0.95; } }
 
 /* ---------- modal ---------- */
 .pom-modal { width: min(820px, 94vw); height: min(720px, 90vh); display: flex; flex-direction: column; background: var(--glass-solid); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--fg); overflow: hidden; }
@@ -174,7 +179,7 @@
   .pom-columns { grid-template-columns: 1fr; }
   .pom-filters { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) { .pom-launcher.paused .pom-launcher-text strong, .pom-launcher.waiting .pom-launcher-text strong { animation: none; } .pom-ring-fill, .pom-bar i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .pom-launcher.paused .pom-launcher-text strong, .pom-launcher.waiting .pom-launcher-text strong, .pom-cycle-segment.current { animation: none; } .pom-ring-fill, .pom-bar i, .pom-cycle-segment { transition: none; } }
 .icon-button.music-off svg { opacity: 0.4; }
 .pom-input-row .pom-secondary { white-space: nowrap; }
 
@@ -194,6 +199,9 @@
 .pom-float-text small { font: 500 9px var(--font-mono); letter-spacing: 0.12em; color: var(--muted); white-space: nowrap; }
 .pom-float-text b { font: 600 22px var(--font-mono); letter-spacing: -0.02em; }
 .pom-float-note { color: var(--pom); }
+.pom-chronos-bubble { position: relative; display: grid; gap: 2px; width: max-content; max-width: min(260px, 80vw); margin-bottom: 12px; padding: 8px 11px; border-radius: 12px; background: #fffaf0; color: #2a2118; font: 500 11.5px/1.35 var(--font-body); text-align: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); animation: pom-chronos-in 0.22s ease-out both; pointer-events: none; }
+.pom-chronos-bubble::after { content: ""; position: absolute; left: 50%; top: 100%; width: 10px; height: 10px; background: inherit; transform: translate(-50%, -5px) rotate(45deg); border-radius: 0 0 3px 0; }
+.pom-chronos-bubble strong { font: 700 9px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: #8a5b18; }
 .pom-float-card { position: relative; width: 300px; padding: 12px 14px 14px; border-radius: 16px; background: var(--glass-solid); border: 1px solid color-mix(in srgb, var(--pom) 60%, transparent); box-shadow: var(--shadow), 0 0 30px color-mix(in srgb, var(--pom) 28%, transparent); color: var(--fg); backdrop-filter: blur(14px); animation: pom-open 0.2s ease-out; }
 .pom-float-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 500 10px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .pom-float-card header div { display: flex; gap: 2px; }
@@ -226,7 +234,8 @@
 
 @keyframes pom-bob { 50% { transform: translateY(-3px); } }
 @keyframes pom-open { from { opacity: 0; transform: scale(0.94); } }
-@media (prefers-reduced-motion: reduce) { .pom-float-pill, .pom-float-card { animation: none; } }
+@keyframes pom-chronos-in { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .pom-float-pill, .pom-float-card, .pom-chronos-bubble { animation: none; } }
 .icon-button.on { background: var(--accent-soft); color: var(--accent); }
 .pom-float { z-index: 12; }
 /* A hidden interface must not keep catching clicks, or it blocks the floating clock. */

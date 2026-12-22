@@ -14,10 +14,12 @@ export interface CinematicHost {
   battle(): { hostiles: THREE.Vector3[]; defenders: THREE.Vector3[] };
 }
 
-type ShotKind = "orbit" | "follow" | "vantage" | "low" | "battle";
+type ShotKind = "orbit" | "follow" | "vantage" | "low" | "battle" | "attention";
+type AmbientShotKind = "orbit" | "follow" | "vantage" | "low";
 
 /** A shot is only cut short by something of equal or higher priority. */
-export const PRIORITY = { ambient: 0, announcement: 1, significant: 2, attack: 3 } as const;
+export const PRIORITY = { ambient: 0, announcement: 1, significant: 2, attack: 3, attention: 4 } as const;
+export const ATTENTION_SHOT_SECONDS = 8;
 
 export interface FocusOptions {
   radius?: [number, number];
@@ -40,9 +42,10 @@ interface Shot {
 
 const BLEND = 3;
 const VANTAGES = ["chapel", "windmill", "tavern", "well", "watchtower", "gate", "blacksmith", "house-two-story", "cottage-small", "market-stall"];
-const WEIGHTS: Record<Exclude<ShotKind, "battle">, number> = { orbit: 25, follow: 32, vantage: 28, low: 15 };
+const WEIGHTS: Record<AmbientShotKind, number> = { orbit: 25, follow: 32, vantage: 28, low: 15 };
 const BATTLE_BLEND = 1.4;
 const BATTLE_SCAN = 0.4;
+const ATTENTION_VIEW: FocusOptions = { radius: [7, 9], height: [3.5, 5] };
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
@@ -68,12 +71,24 @@ export class Cinematic {
   private battleDistance = 20;
   private battleFresh = true;
   private scanIn = 0;
+  private attentionIds: string[] = [];
+  private attentionCursor = 0;
 
   constructor(private readonly host: CinematicHost) {}
 
   /** The point the camera is looking at, so the orbit controls can take over without a jump. */
   get target() {
     return this.look;
+  }
+
+  /** The agent currently held in the attention spotlight, if any. */
+  get attentionFocusId() {
+    return this.shot?.kind === "attention" ? this.shot.subject ?? null : null;
+  }
+
+  /** Sets the agents that currently require attention; the cinematic camera cycles through them while any remain. */
+  setAttention(ids: string[]) {
+    this.attentionIds = [...new Set(ids.filter(Boolean))];
   }
 
   start() {
@@ -151,8 +166,8 @@ export class Cinematic {
     return shot;
   }
 
-  private pick(): Exclude<ShotKind, "battle"> {
-    const kinds = (Object.keys(WEIGHTS) as Array<Exclude<ShotKind, "battle">>).filter((kind) => kind !== this.last);
+  private pick(): AmbientShotKind {
+    const kinds = (Object.keys(WEIGHTS) as AmbientShotKind[]).filter((kind) => kind !== this.last);
     let roll = Math.random() * kinds.reduce((sum, kind) => sum + WEIGHTS[kind], 0);
     for (const kind of kinds) {
       roll -= WEIGHTS[kind];
@@ -227,14 +242,14 @@ export class Cinematic {
     });
   }
 
-  private followShot(id: string, seconds: number, options?: FocusOptions, priority: number = PRIORITY.ambient): Shot {
+  private followShot(id: string, seconds: number, options?: FocusOptions, priority: number = PRIORITY.ambient, kind: ShotKind = "follow"): Shot {
     const [rMin, rMax] = options?.radius ?? [10, 13];
     const [hMin, hMax] = options?.height ?? [7, 9];
     const radius = rand(rMin, rMax);
     const height = rand(hMin, hMax);
     const angle = Math.random() * Math.PI * 2;
     const speed = (Math.random() < 0.5 ? -1 : 1) * rand(0.05, 0.08);
-    return this.base("follow", seconds, (age, pos, look) => {
+    return this.base(kind, seconds, (age, pos, look) => {
       const at = this.host.where(id);
       if (!at) return false;
       const a = angle + speed * age;
@@ -242,6 +257,20 @@ export class Cinematic {
       look.set(at.x, at.y + 1.1, at.z);
       return true;
     }, priority, priority > PRIORITY.ambient ? 1.8 : BLEND, id);
+  }
+
+  private attentionShot(id: string): Shot {
+    return this.followShot(id, ATTENTION_SHOT_SECONDS, ATTENTION_VIEW, PRIORITY.attention, "attention");
+  }
+
+  private nextAttentionSubject(ids: string[]): string {
+    if (ids.length === 1) return ids[0];
+    const current = this.shot?.kind === "attention" ? this.shot.subject : undefined;
+    const currentIndex = current ? ids.indexOf(current) : -1;
+    if (currentIndex >= 0) return ids[(currentIndex + 1) % ids.length];
+    const subject = ids[this.attentionCursor % ids.length];
+    this.attentionCursor = (this.attentionCursor + 1) % ids.length;
+    return subject;
   }
 
   private randomFollow(): Shot | null {
@@ -253,6 +282,19 @@ export class Cinematic {
   update(delta: number) {
     if (!this.active) return;
     this.frame = delta;
+    const attention = this.attentionIds.filter((id) => Boolean(this.host.where(id)));
+    if (attention.length !== this.attentionIds.length) this.attentionIds = attention;
+    const current = this.shot;
+    if (attention.length) {
+      const focused = current?.kind === "attention" && current.subject && attention.includes(current.subject);
+      if (!focused) {
+        this.begin(this.attentionShot(this.nextAttentionSubject(attention)));
+        return this.apply(delta);
+      }
+    } else if (current?.kind === "attention") {
+      this.next();
+      return this.apply(delta);
+    }
     this.scanIn -= delta;
     if (this.scanIn <= 0) {
       this.scanIn = BATTLE_SCAN;
@@ -266,7 +308,11 @@ export class Cinematic {
     shot.age += delta;
     const alive = shot.pose(shot.age, this.want, this.wantLook);
     if (!alive || shot.age >= shot.duration) {
-      this.next();
+      if (shot.kind === "attention" && this.attentionIds.length) {
+        this.begin(this.attentionShot(this.nextAttentionSubject(this.attentionIds)));
+      } else {
+        this.next();
+      }
       return this.apply(delta);
     }
     this.apply(delta);

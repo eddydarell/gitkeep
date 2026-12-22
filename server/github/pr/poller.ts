@@ -36,6 +36,7 @@ export class PrPoller extends EventEmitter {
   private seen = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private generation = 0;
   private inflight: Promise<PrDashboard> | null = null;
   private failures = 0;
   private pausedUntil = 0;
@@ -73,13 +74,22 @@ export class PrPoller extends EventEmitter {
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.generation += 1;
     void this.refresh().finally(() => this.schedule());
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.running = false;
+    this.generation += 1;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    await this.inflight?.catch(() => undefined);
+  }
+
+  clear(): void {
+    this.dashboard = null;
+    this.repoCandidates = [];
+    this.repoViewer = null;
   }
 
   /** Polls now. Concurrent calls share one request. A pause for a rate limit is honoured. */
@@ -119,11 +129,15 @@ export class PrPoller extends EventEmitter {
   }
 
   private async poll(): Promise<PrDashboard> {
+    const generation = this.generation;
+    const stopped = () => generation !== this.generation;
     const startedScope = this.scopeGeneration;
     await this.loadSeen();
+    if (stopped()) return this.dashboard ?? emptyDashboard();
     if (this.pausedUntil > this.now() && this.dashboard) return this.dashboard;
 
     const tok = await (this.opts.resolveToken ?? resolveToken)();
+    if (stopped()) return this.dashboard ?? emptyDashboard();
     if ("error" in tok) {
       this.failures++;
       return this.fail({ code: "no-auth", message: "No GitHub credentials found.", hint: "gh auth login" });
@@ -132,6 +146,7 @@ export class PrPoller extends EventEmitter {
     try {
       const previous = this.dashboard?.error ? { ...this.dashboard, error: undefined } : this.dashboard;
       const res = await fetchDashboard(tok.token, { orgs: this.orgs, previous, transport: this.opts.transport, now: this.now() });
+      if (stopped()) return this.dashboard ?? emptyDashboard();
       if (startedScope !== this.scopeGeneration) return this.dashboard ?? emptyDashboard();
       this.failures = 0;
       let base = res.dashboard;
@@ -147,6 +162,7 @@ export class PrPoller extends EventEmitter {
       if (base.viewer && this.opts.loadTracked) {
         const allowed = selected ? new Set(selected.map((repo) => repo.toLowerCase())) : null;
         const tracked = (await this.opts.loadTracked(base.viewer.login, this.now())).filter((pr) => !allowed || allowed.has(pr.repo.toLowerCase()));
+        if (stopped()) return this.dashboard ?? emptyDashboard();
         const visible = new Set(base.closed.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
         const missing = tracked.filter((pr) => !visible.has(`${pr.repo.toLowerCase()}#${pr.number}`));
         if (missing.length) {
@@ -154,10 +170,12 @@ export class PrPoller extends EventEmitter {
           const rotated = [...missing.slice(offset), ...missing.slice(0, offset)];
           this.retainedCursor = (offset + Math.min(100, missing.length)) % missing.length;
           const retained = await fetchTrackedClosed(tok.token, rotated, { transport: this.opts.transport, now: this.now(), viewer: base.viewer.login });
+          if (stopped()) return this.dashboard ?? emptyDashboard();
           base = { ...base, closed: [...base.closed, ...retained.items], trackingIncomplete: retained.incomplete };
         }
       }
       const next = await this.deploymentTracker.enrich(tok.token, base);
+      if (stopped()) return this.dashboard ?? emptyDashboard();
       if (startedScope !== this.scopeGeneration) return this.dashboard ?? emptyDashboard();
       if (res.partial) next.error = { code: "graphql", message: "GitHub returned partial data" };
       const rl = res.rateLimit;
@@ -167,6 +185,7 @@ export class PrPoller extends EventEmitter {
       let out: Announcement[];
       if (this.opts.trackActivity) {
         const updates = await this.opts.trackActivity(next);
+        if (stopped()) return this.dashboard ?? emptyDashboard();
         if (startedScope !== this.scopeGeneration) return this.dashboard ?? emptyDashboard();
         const labels: Partial<Record<Announcement["kind"], string>> = { comment: "comments", "review-requested": "review requests", "ci-failed": "CI failures", "deployment-failed": "deployment failures", "deployment-reached": "deployments", "deployment-rollback": "rollbacks", "changes-requested": "reviews", "new-pr-merged": "merges" };
         const kinds = [...new Set(updates.map((item) => labels[item.kind] ?? "updates"))];
@@ -183,6 +202,7 @@ export class PrPoller extends EventEmitter {
       if (out.length) this.emit("announce", out);
       return next;
     } catch (e) {
+      if (stopped()) return this.dashboard ?? emptyDashboard();
       if (e instanceof DeploymentMappingChanged) return this.dashboard ?? emptyDashboard();
       const err = e instanceof GithubError ? e : new GithubError("unknown", (e as Error).message);
       this.failures++;

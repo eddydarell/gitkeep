@@ -14,7 +14,7 @@ export function registerSpotifyRoutes(app: Express, auth = new SpotifyAuth(), ap
   app.get("/api/spotify/status", async (req, res) => {
     const canLogin = await auth.canLogin();
     const loggedIn = await auth.loggedIn();
-    const base = { canLogin, loggedIn, redirectUri: await auth.redirectUri(req.headers.host ?? "127.0.0.1:5173") };
+    const base = { canLogin, loggedIn, redirectUri: await auth.redirectUri(req.headers.host ?? "127.0.0.1:5175") };
     try {
       const missing = await auth.missingScopes();
       if (missing.length) {
@@ -35,7 +35,7 @@ export function registerSpotifyRoutes(app: Express, auth = new SpotifyAuth(), ap
   app.get("/api/spotify/login", async (req, res) => {
     try {
       const scopes = typeof req.query.scopes === "string" ? req.query.scopes.split(/[ ,]+/).filter(Boolean) : undefined;
-      res.redirect(await auth.loginUrl(req.headers.host ?? "127.0.0.1:5173", { scopes, showDialog: req.query.show_dialog === "true" }));
+      res.redirect(await auth.loginUrl(req.headers.host ?? "127.0.0.1:5175", { scopes, showDialog: req.query.show_dialog === "true" }));
     } catch (error) {
       res.status(400).type("html").send(`<p>${escapeHtml(error instanceof Error ? error.message : "Could not start the Spotify login.")}</p>`);
     }

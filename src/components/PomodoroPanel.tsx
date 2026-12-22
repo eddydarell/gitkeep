@@ -7,8 +7,8 @@ import type { SpotifyHook } from "../useSpotify";
 import { TimerTab } from "./PomodoroTimer";
 import "./Pomodoro.css";
 
-type TabId = "timer" | "calendar" | "history" | "reports" | "audio";
-const TABS: Array<{ id: TabId; label: string; icon: typeof Timer }> = [
+export type PomodoroTabId = "timer" | "calendar" | "history" | "reports" | "audio";
+const TABS: Array<{ id: PomodoroTabId; label: string; icon: typeof Timer }> = [
   { id: "timer", label: "Timer", icon: Timer },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "history", label: "History", icon: History },
@@ -26,12 +26,13 @@ interface PomodoroPanelProps {
   spotify: SpotifyHook;
   onOpenSpotify: () => void;
   onClose: () => void;
+  initialTab?: PomodoroTabId;
   /** Starts a session; defaults to the hook's own start. */
   onStart?: ReturnType<typeof usePomodoro>["start"];
 }
 
-export function PomodoroPanel({ pomodoro, realmName, villageMusicOn, soundEnabled, onToggleVillageMusic, music, spotify, onOpenSpotify, onClose, onStart }: PomodoroPanelProps) {
-  const [tab, setTab] = useState<TabId>("timer");
+export function PomodoroPanel({ pomodoro, realmName, villageMusicOn, soundEnabled, onToggleVillageMusic, music, spotify, onOpenSpotify, onClose, onStart, initialTab = "timer" }: PomodoroPanelProps) {
+  const [tab, setTab] = useState<PomodoroTabId>(initialTab);
   const { run, sessions } = pomodoro;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };

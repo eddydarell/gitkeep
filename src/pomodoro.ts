@@ -11,6 +11,31 @@ export const KIND_LABEL: Record<SessionKind, string> = {
   work: "Work", study: "Study", reading: "Reading", writing: "Writing", planning: "Planning", other: "Other",
 };
 
+export const POMODORO_MUSIC_PRESETS = [
+  { id: "lofi", label: "LoFI", url: "https://www.youtube.com/watch?v=rFZHOHl-L8A" },
+  { id: "synthwave", label: "SynthWave", url: "https://www.youtube.com/watch?v=4xDzrJKXOOY" },
+  { id: "lofi-house", label: "LoFi House", url: "https://www.youtube.com/watch?v=3PFJ9SETS4M" },
+  { id: "christmas-lofi", label: "Christmas LoFi", url: "https://www.youtube.com/watch?v=4t4AQ15yj1M" },
+  { id: "deep-deep", label: "Deep Deep", url: "https://www.youtube.com/watch?v=SzXRVyrazYs" },
+  { id: "lofi-hiphop", label: "LoFi HipHop", url: "https://www.youtube.com/watch?v=JD-kMIpDfnY" },
+  { id: "lofi-jazz", label: "LoFI Jazz", url: "https://www.youtube.com/watch?v=E2vONfzoyRI" },
+  { id: "halloween-lofi", label: "LoFi Halloween", url: "https://www.youtube.com/watch?v=0sfDth4lMLc" },
+  { id: "lofi-asian", label: "LoFi Asian", url: "https://www.youtube.com/watch?v=1Tl2FtV06qo" },
+  { id: "lofi-sleep", label: "LoFi Sleep", url: "https://www.youtube.com/watch?v=VAlMDl00mYY" },
+  { id: "synthwave-sleep", label: "SynthWave Sleep", url: "https://www.youtube.com/watch?v=GSfT7H87zq4" },
+] as const;
+export type PomodoroMusicPreset = (typeof POMODORO_MUSIC_PRESETS)[number]["id"] | "custom";
+
+export function musicLinkForPreset(preset: PomodoroMusicPreset, customLink: string): string {
+  return POMODORO_MUSIC_PRESETS.find((item) => item.id === preset)?.url ?? customLink;
+}
+
+export function cycleMusicPreset(preset: PomodoroMusicPreset, direction: -1 | 1): PomodoroMusicPreset {
+  const index = POMODORO_MUSIC_PRESETS.findIndex((item) => item.id === preset);
+  const current = index < 0 ? (direction > 0 ? -1 : 0) : index;
+  return POMODORO_MUSIC_PRESETS[(current + direction + POMODORO_MUSIC_PRESETS.length) % POMODORO_MUSIC_PRESETS.length].id;
+}
+
 export interface PomodoroConfig {
   focusMin: number;
   shortBreakMin: number;
@@ -142,6 +167,16 @@ export const currentStep = (run: PomodoroRun): PlanStep => {
   const plan = buildPlan(run.config);
   return plan[Math.min(run.step, plan.length - 1)];
 };
+
+export type CycleState = "passed" | "current" | "upcoming";
+
+/** Classifies each focus round in the session relative to the active round. */
+export function cycleStates(total: number, current: number): CycleState[] {
+  return Array.from({ length: Math.max(0, Math.floor(total)) }, (_, index) => {
+    const round = index + 1;
+    return round < current ? "passed" : round === current ? "current" : "upcoming";
+  });
+}
 
 export const isRunning = (run: PomodoroRun) => !run.finished && run.segmentStartedAt !== null;
 

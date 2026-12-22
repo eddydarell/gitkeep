@@ -16,7 +16,7 @@ test("only known preference keys with sensible values are accepted", () => {
 });
 
 test("the preferences that matter are synced, and transient or private state is not", () => {
-  for (const key of ["gitkeep-theme", "gitkeep-peaceful", "gitkeep-weather", "gitkeep-christmas", "gitkeep-pomodoro-prefs", "gitkeep-unit-overrides", "gitkeep-quality-profile", "gitkeep-realm", "gitkeep-playback-speed", "gitkeep-music-volume", "gitkeep-sfx-volume", "gitkeep-village-music", "gitkeep-panels"]) {
+  for (const key of ["gitkeep-theme", "gitkeep-peaceful", "gitkeep-weather", "gitkeep-christmas", "gitkeep-pomodoro-prefs", "gitkeep-unit-overrides", "gitkeep-quality-profile", "gitkeep-realm", "gitkeep-playback-speed", "gitkeep-music-volume", "gitkeep-sfx-volume", "gitkeep-village-music", "gitkeep-panels", "gitkeep-quest-prompt", "gitkeep-quest-model"]) {
     assert.ok((SYNCED_SETTING_KEYS as readonly string[]).includes(key), key);
   }
   for (const key of ["gitkeep-pomodoro-run", "gitkeep-pomodoro-pending", "gitkeep-graves"]) assert.ok(!(SYNCED_SETTING_KEYS as readonly string[]).includes(key), key);

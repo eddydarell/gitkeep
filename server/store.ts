@@ -11,6 +11,7 @@ import type { SignalSeenData } from "../src/signalTypes.js";
 import { pickSyncedSettings } from "../src/syncedSettings.js";
 
 interface StoreData {
+  mode: "demo" | "live";
   villages: Village[];
   chronicle: ChronicleEntry[];
   queuedAnimations: Array<{ id: string; villageId: string; sessionId?: string; state: string; at: string }>;
@@ -39,7 +40,7 @@ interface StoreData {
 
 const directory = join(homedir(), ".gitkeep");
 const storePath = join(directory, "gitkeep.json");
-const initial: StoreData = { villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, universalMode: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prUserSeen: {}, prActivity: { accounts: {} }, prRepositoryFilters: {}, prEnvironmentMappings: {}, prDeploymentMilestones: [], connectors: {}, connectorProjects: {}, signalDismissed: {}, signalSeen: { initialized: {}, records: {} }, ballad: { lastPerformance: {} }, settings: {} };
+const initial: StoreData = { mode: "demo", villages: [], chronicle: [], queuedAnimations: [], notificationsEnabled: false, universalMode: false, harnesses: {}, usage: { sessions: {}, daily: {} }, prSeen: [], prUserSeen: {}, prActivity: { accounts: {} }, prRepositoryFilters: {}, prEnvironmentMappings: {}, prDeploymentMilestones: [], connectors: {}, connectorProjects: {}, signalDismissed: {}, signalSeen: { initialized: {}, records: {} }, ballad: { lastPerformance: {} }, settings: {} };
 let data: StoreData | null = null;
 let writeQueue = Promise.resolve();
 
@@ -63,6 +64,7 @@ export async function readStore(): Promise<StoreData> {
   try {
     data = JSON.parse(await readFile(storePath, "utf8")) as StoreData;
     data.notificationsEnabled ??= false;
+    if (data.mode !== "live" && data.mode !== "demo") data.mode = "demo";
     data.universalMode ??= false;
     data.harnesses ??= {};
     data.prSeen ??= [];

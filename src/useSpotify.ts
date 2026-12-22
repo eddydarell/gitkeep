@@ -38,6 +38,7 @@ function loadSdk(): Promise<void> {
 }
 
 export interface SpotifyHook {
+  enabled: boolean;
   status: SpotifyStatus | null;
   playback: SpotifyPlayback | null;
   /** `Date.now()` when `playback` was read, so its progress can be carried forward. */
@@ -72,6 +73,7 @@ export function useSpotify(enabled: boolean): SpotifyHook {
   const pausedUntil = useRef(0);
 
   const refresh = useCallback(async () => {
+    if (!enabled) return;
     try {
       const current = await spotifyApi.status();
       setStatus(current);
@@ -93,15 +95,28 @@ export function useSpotify(enabled: boolean): SpotifyHook {
       if (issue instanceof SpotifyRequestError && issue.code === "rate-limited") pausedUntil.current = Date.now() + (issue.retryAfter ?? 300) * 1000;
       setError(issue instanceof Error ? issue.message : "Spotify could not be reached.");
     }
-  }, []);
+  }, [enabled]);
 
   const refreshSoon = useCallback(() => {
+    if (!enabled) return;
     if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
     refreshTimer.current = window.setTimeout(() => { refreshTimer.current = null; void refresh(); }, 350);
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+      playerRef.current?.disconnect();
+      playerRef.current = null;
+      localIdRef.current = null;
+      setLocalDeviceId(null);
+      setStatus({ configured: false, ok: false, error: "Spotify is paused while demo mode is active.", code: "demo" });
+      setPlayback(null);
+      setDevices([]);
+      devicesRef.current = [];
+      return;
+    }
     void refresh();
     const timer = window.setInterval(() => { if (!document.hidden && configuredRef.current && Date.now() >= pausedUntil.current) void refresh(); }, POLL_MS);
     return () => window.clearInterval(timer);
@@ -114,6 +129,10 @@ export function useSpotify(enabled: boolean): SpotifyHook {
   }, []);
 
   const enableLocalPlayer = useCallback(async () => {
+    if (!enabled) {
+      setPlayerError("Spotify is paused while demo mode is active.");
+      return;
+    }
     setPlayerError("");
     try {
       await loadSdk();
@@ -146,9 +165,13 @@ export function useSpotify(enabled: boolean): SpotifyHook {
     } catch (issue) {
       setPlayerError(issue instanceof Error ? issue.message : "Could not start the Spotify player.");
     }
-  }, [refresh, refreshSoon]);
+  }, [enabled, refresh, refreshSoon]);
 
   const control = useCallback(async (request: SpotifyControl) => {
+    if (!enabled) {
+      setError("Spotify is paused while demo mode is active.");
+      return false;
+    }
     setBusy(true);
     setError("");
     try {
@@ -163,7 +186,7 @@ export function useSpotify(enabled: boolean): SpotifyHook {
     } finally {
       setBusy(false);
     }
-  }, [refreshSoon]);
+  }, [enabled, refreshSoon]);
 
-  return { status, playback, playbackAt, devices, localDeviceId, playing: Boolean(playback?.is_playing), busy, error, playerError, enableLocalPlayer, refresh, control };
+  return { enabled, status, playback, playbackAt, devices, localDeviceId, playing: Boolean(playback?.is_playing), busy, error, playerError, enableLocalPlayer, refresh, control };
 }

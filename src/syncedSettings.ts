@@ -17,6 +17,8 @@ export const SYNCED_SETTING_KEYS = [
   "gitkeep-unit-overrides",
   "gitkeep-realm",
   "gitkeep-playback-speed",
+  "gitkeep-quest-prompt",
+  "gitkeep-quest-model",
 ] as const;
 
 const KEYS: ReadonlySet<string> = new Set(SYNCED_SETTING_KEYS);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activityForTool } from "../src/activity.js";
-import { interpretEvent, parseTokens } from "../server/events.js";
+import { interpretEvent, latestOpenCodePrompt, parseTokens } from "../server/events.js";
 import { UsageTracker, estimateCost, localDay, emptyTotals, type UsageStoreData } from "../server/usage.js";
 
 const event = (type: string, data: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ type, data, ...extra });
@@ -27,12 +27,12 @@ test("tool calls resolve their name from the input-started event by call id", ()
   assert.equal(started.state, "working");
   const called = interpretEvent(event("session.tool.called", { sessionID: "s1", id: "call_1", input: { filePath: "/secret.txt" } }), calls)!;
   assert.equal(called.toolName, "edit");
-  assert.equal(called.activity, "editing");
-  assert.equal(JSON.stringify(called).includes("secret"), false, "arguments are never read");
+  assert.equal(called.summary, "tool input");
+  assert.equal(called.content?.includes("/secret.txt"), true);
   const done = interpretEvent(event("session.tool.success", { sessionID: "s1", id: "call_1", content: [{ type: "text", text: "private output" }] }), calls)!;
   assert.equal(done.outcome, "success");
-  assert.equal(done.activity, "thinking");
-  assert.equal(JSON.stringify(done).includes("private"), false);
+  assert.equal(done.summary, "tool output");
+  assert.equal(done.content?.includes("private output"), true);
   assert.equal(calls.has("call_1"), false);
   const failed = interpretEvent(event("session.tool.failed", { sessionID: "s1", id: "call_2" }), calls)!;
   assert.equal(failed.outcome, "failure");
@@ -49,6 +49,20 @@ test("reasoning, writing, compaction and completion drive activity", () => {
   assert.equal(idle.state, "complete");
   assert.equal(idle.activity, "idle");
   assert.equal(interpretEvent(event("session.text.delta", { sessionID: "s", delta: "hello" }), calls), null);
+  const output = interpretEvent(event("session.text.ended", { sessionID: "s", text: "Hello traveller" }), calls)!;
+  assert.equal(output.summary, "agent output");
+  assert.equal(output.content, "Hello traveller");
+  const thought = interpretEvent(event("session.reasoning.ended", { sessionID: "s", text: "Consider the edge case." }), calls)!;
+  assert.equal(thought.summary, "agent thinking");
+  assert.equal(thought.content, "Consider the edge case.");
+  const shell = interpretEvent(event("session.shell.started", { sessionID: "s", shell: { command: "npm test" } }), calls)!;
+  assert.equal(shell.summary, "shell command");
+  assert.equal(shell.content, "npm test");
+  const shellOutput = interpretEvent(event("session.shell.ended", {
+    sessionID: "s", shell: { command: "npm test", exit: 0 }, output: "OPENAI_API_KEY=0123456789abcdef0123456789abcdef",
+  }), calls)!;
+  assert.equal(shellOutput.summary, "shell output");
+  assert.equal(shellOutput.content?.includes("0123456789abcdef0123456789abcdef"), false);
 });
 
 test("usage, model and parent session are extracted", () => {
@@ -65,6 +79,15 @@ test("usage, model and parent session are extracted", () => {
   assert.deepEqual(created.model, { providerID: "anthropic", id: "claude-sonnet" });
   assert.equal(created.directory, "/repo");
   assert.equal(parseTokens({}), undefined);
+});
+
+test("OpenCode prompt lookup returns the latest user message and ignores empty prompts", () => {
+  assert.deepEqual(latestOpenCodePrompt([
+    { id: "u1", type: "user", text: "first prompt" },
+    { id: "a1", type: "assistant", text: "response" },
+    { id: "u2", type: "user", text: "latest prompt" },
+  ]), { id: "u2", text: "latest prompt" });
+  assert.equal(latestOpenCodePrompt([{ type: "user", text: "  " }]), undefined);
 });
 
 const fresh = (): UsageStoreData => ({ sessions: {}, daily: {} });

@@ -20,6 +20,7 @@ export const UNIT_CATALOG: readonly CatalogEntry[] = [
   { id: "scribe", label: "Hooded acolyte", file: "/models/hooded-staff-acolyte-base.glb", category: "humanoid" },
   { id: "ranger", label: "Elf hunter", file: "/models/elf-hunter-base.glb", category: "humanoid" },
   { id: "strategist", label: "Strategist", file: "/models/strategist-base.glb", category: "humanoid" },
+  { id: "astronomer", label: "Astronomer", file: "/models/starkeeper-6c3760.glb", category: "humanoid" },
   { id: "timeTraveler", label: "Time traveler", file: "/models/time-traveler.glb", category: "humanoid" },
   { id: "tourist", label: "Tourist", file: "/models/tourist.glb", category: "humanoid" },
   { id: "jogger", label: "Jogger", file: "/models/jogger.glb", category: "humanoid" },
@@ -98,6 +99,8 @@ export const UNIT_SLOTS: readonly UnitSlot[] = [
   { id: "villager.elder", label: "Elder / herbalist", group: "villager", defaultModel: "elder" },
   { id: "villager.baker", label: "Baker / townswoman", group: "villager", defaultModel: "basket" },
   { id: "villager.priest", label: "Priest / scribe", group: "villager", defaultModel: "priest" },
+  { id: "villager.herald", label: "Herald / postmaster", group: "villager", defaultModel: "basket" },
+  { id: "villager.timekeeper", label: "Timekeeper", group: "villager", defaultModel: "astronomer" },
   { id: "villager.default", label: "Other villagers", group: "villager", defaultModel: "farmer" },
 ];
 

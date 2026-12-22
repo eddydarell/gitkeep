@@ -10,11 +10,11 @@ import { dirname, join } from "node:path";
 import { platform } from "node:os";
 import type { Agent, ChronicleEntry, GitCommit, HarnessId, HarnessInfo, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
-import { createOpenCodeSession, discoverOpenCode, exportOpenCodeMessages, loadModelPrices, promptOpenCodeSession, reconcileVillage, reconcileUniversal, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { createOpenCodeSession, discoverOpenCode, exportOpenCodeMessages, listOpenCodeModels, loadModelPrices, promptOpenCodeSession, reconcileVillage, reconcileUniversal, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
 import { extractFailureContext, type FailureContext } from "./failure-context.js";
 import { matchVillageDirectory, registry, type VillageDirectory } from "./harness/registry.js";
-import { safeEventSummary, safeToolName, stateForEvent } from "./privacy.js";
-import { interpretEvent } from "./events.js";
+import { safeEventSummary, safeLogContent, safeToolName, stateForEvent } from "./privacy.js";
+import { interpretEvent, latestOpenCodePrompt, parseModel } from "./events.js";
 import { UsageTracker } from "./usage.js";
 import { assignAgentNames, pickAgentName } from "./names.js";
 import { collectRepoFacts } from "./facts.js";
@@ -33,11 +33,14 @@ import { createStatsService, registerStatsRoutes, onStatsEvents, type StatsServi
 import { registerSettingsRoutes } from "./settings/routes.js";
 import { registerSpotifyRoutes } from "./spotify/routes.js";
 import { createPomodoroStore, registerPomodoroRoutes } from "./pomodoro/routes.js";
+import { IntegrationManager } from "./integrations/manager.js";
+import { onIntegrationEvents, registerIntegrationRoutes } from "./integrations/routes.js";
 
 const execFileAsync = promisify(execFile);
 const app = express();
 const PORT = Number(process.env.PORT ?? 4174);
 const HOST = "127.0.0.1";
+const offlineDemo = process.env.GITKEEP_OFFLINE_DEMO === "1";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const isProduction = process.env.NODE_ENV === "production";
 const clients = new Set<Response>();
@@ -71,6 +74,27 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: "20kb" }));
+app.use((req, res, next) => {
+  if (currentMode !== "demo") return next();
+  const path = req.path;
+  const accountRequest =
+    path.startsWith("/api/github/")
+    || path === "/api/prs"
+    || ["/api/prs/detail", "/api/prs/refresh", "/api/prs/environments", "/api/prs/repositories"].includes(path)
+    || path === "/api/signals/refresh"
+    || path === "/api/integrations/notices"
+    || path === "/api/integrations/refresh"
+    || /^\/api\/integrations\/[^/]+\/(?:connect|callback)$/.test(path)
+    || /^\/api\/integrations\/accounts\/[^/]+\/refresh$/.test(path)
+    || path.startsWith("/api/spotify/") && path !== "/api/spotify/logout"
+    || path.startsWith("/api/ballad/")
+    || path === "/api/ollama/models"
+    || path === "/api/opencode/models"
+    || /^\/api\/repositories\/[^/]+\/models$/.test(path)
+    || path.startsWith("/api/permissions/");
+  if (!accountRequest) return next();
+  return res.status(503).json({ error: "Switch to a live village to use connected accounts." });
+});
 
 function broadcast(payload: unknown) {
   const line = `data: ${JSON.stringify(payload)}\n\n`;
@@ -80,6 +104,42 @@ function broadcast(payload: unknown) {
 // Short-lived handoff to the graveyard. Full details are stored only with the local grave, not in the chronicle.
 const failureContexts = new Map<string, { at: number; result: Promise<FailureContext> }>();
 const failureKey = (sessionId: string, at: number) => JSON.stringify([sessionId, at]);
+const recordedOpenCodePrompts = new Set<string>();
+const openCodePromptReads = new Map<string, Promise<void>>();
+
+async function recordOpenCodePrompt(sessionId: string, villageId: string, agentName: string) {
+  if (openCodePromptReads.has(sessionId)) return openCodePromptReads.get(sessionId);
+  const read = (async () => {
+    const messages = await exportOpenCodeMessages(sessionId);
+    const prompt = latestOpenCodePrompt(messages);
+    if (!prompt) return;
+    const promptId = prompt.id ?? prompt.text;
+    const key = `${sessionId}:${promptId}`;
+    if (recordedOpenCodePrompts.has(key)) return;
+    const content = safeLogContent(prompt.text);
+    if (!content) return;
+    recordedOpenCodePrompts.add(key);
+    if (recordedOpenCodePrompts.size > 1000) recordedOpenCodePrompts.delete(recordedOpenCodePrompts.values().next().value!);
+    const entry: ChronicleEntry = {
+      id: randomUUID(),
+    at: new Date().toISOString(),
+    sessionId,
+    parentSessionId: agents.find((agent) => agent.sessionId === sessionId)?.parentSessionId,
+    agentName,
+      state: "working",
+      activity: "thinking",
+      villageId,
+      summary: "user prompt",
+      content,
+    };
+    await addChronicle(entry);
+    broadcast({ type: "entry", entry });
+    await pushSnapshot();
+  })().catch(() => undefined).finally(() => openCodePromptReads.delete(sessionId));
+  openCodePromptReads.set(sessionId, read);
+  return read;
+}
+
 app.get("/api/grave-context", async (req, res) => {
   const sessionId = typeof req.query.sessionId === "string" ? req.query.sessionId : "";
   const at = Number(req.query.at);
@@ -134,6 +194,7 @@ async function refreshPrices() {
 
 /** Loads model pricing when missing or older than 30 minutes; concurrent callers share one request. */
 async function ensurePrices() {
+  if (currentMode === "demo") return;
   const active = await tracker();
   if (active.priceCount > 0 && Date.now() - pricesLoadedAt < 30 * 60_000) return;
   pricesLoading ??= refreshPrices().finally(() => { pricesLoading = null; });
@@ -141,9 +202,9 @@ async function ensurePrices() {
 }
 
 async function currentSnapshot() {
+  if (currentMode === "demo") return snapshot(setup, [], currentMode, playbackDelayMs, undefined, []);
   const active = await tracker();
-  const universalMode = (await readStore()).universalMode;
-  return snapshot(setup, currentMode === "demo" && !universalMode ? [] : [...agents, ...externalAgents], currentMode, playbackDelayMs, active.summary(), await harnessInfos());
+  return snapshot(setup, [...agents, ...externalAgents], currentMode, playbackDelayMs, active.summary(), await harnessInfos());
 }
 
 async function harnessInfos(): Promise<HarnessInfo[]> {
@@ -157,6 +218,10 @@ async function harnessEnabled(id: HarnessId) {
 
 /** Folds sessions from the read-only harnesses into agents for the registered villages. */
 async function updateExternalAgents() {
+  if (currentMode !== "live") {
+    externalAgents = [];
+    return;
+  }
   const active = await tracker();
   const found = registry.agents(villageDirectories, Date.now(), (await readStore()).universalMode);
   const previous = externalAgents;
@@ -169,11 +234,17 @@ async function updateExternalAgents() {
 }
 
 async function updateAllVillages() {
+  if (currentMode !== "live") {
+    agents = [];
+    externalAgents = [];
+    villageDirectories = [];
+    return;
+  }
   const store = await readStore();
   const active = await tracker();
   await ensurePrices();
   const previousAgents = agents;
-  const openCodeOn = await harnessEnabled("opencode");
+  const openCodeOn = currentMode === "live" && await harnessEnabled("opencode");
   const directories: VillageDirectory[] = [];
   const results = await Promise.all(store.villages.map(async (village) => {
     const listed = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 })
@@ -237,6 +308,7 @@ async function pushSnapshot() {
 }
 
 async function handleOpenCodeEvent(input: unknown) {
+  if (currentMode !== "live") return;
   const info = interpretEvent(input, toolCalls);
   if (!info) return;
   if (!await harnessEnabled("opencode")) return;
@@ -266,6 +338,9 @@ async function handleOpenCodeEvent(input: unknown) {
   }
   if (!village && !store.universalMode) return;
   if (!lookup && !eventDirectory && !store.universalMode) return;
+  if (type.includes("execution.started")) {
+    await recordOpenCodePrompt(sessionId, village?.id ?? "unknown", lookup?.name ?? "Agent");
+  }
 
   const active = await tracker();
   // Usage events describe a single step, not running totals; refresh the authoritative totals soon.
@@ -325,7 +400,7 @@ async function handleOpenCodeEvent(input: unknown) {
     agents = agents.map((agent) => agent.sessionId === sessionId ? revise(agent) : agent);
   }
 
-  if (stateForEvent(type) === null || state === null) {
+  if ((stateForEvent(type) === null && !info.content) || state === null) {
     await pushSnapshot();
     return;
   }
@@ -333,12 +408,14 @@ async function handleOpenCodeEvent(input: unknown) {
     id: randomUUID(),
     at: new Date().toISOString(),
     sessionId,
+    parentSessionId: lookup?.parentSessionId ?? info.parentSessionId,
     agentName: lookup?.name ?? "Agent",
     state,
     toolName: info.toolName,
     activity: info.activity,
     villageId: village?.id ?? "unknown",
-    summary: safeEventSummary(type),
+    summary: info.summary === "agent output" && lookup?.parentSessionId ? "subagent response" : info.summary ?? safeEventSummary(type),
+    content: safeLogContent(info.content),
   };
   await addChronicle(entry);
   if (state === "attention") await updateAllVillages();
@@ -355,18 +432,26 @@ async function handleOpenCodeEvent(input: unknown) {
 }
 
 async function connectStream() {
-  if (reconnecting || setup.opencode !== "connected") return;
+  if (currentMode !== "live" || reconnecting || setup.opencode !== "connected") return;
   reconnecting = true;
   try {
-    openCodeStream = await subscribeEvents(handleOpenCodeEvent);
+    const stream = await subscribeEvents(handleOpenCodeEvent);
+    if (currentMode !== "live") {
+      stream.close();
+      reconnecting = false;
+      return;
+    }
+    openCodeStream = stream;
     reconnecting = false;
     await updateAllVillages();
     await pushSnapshot();
     openCodeStream.done.catch(async () => {
       openCodeStream = null;
+      if (currentMode !== "live") { reconnecting = false; return; }
       setup = { ...setup, opencode: "error", message: "Event stream ended; reconnecting and reconciling" };
       broadcast({ type: "reconnecting" });
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 1200));
+      if (currentMode !== "live") { reconnecting = false; return; }
       setup = await discoverOpenCode();
       await updateAllVillages();
       broadcast({ type: "reconnected" });
@@ -447,12 +532,12 @@ app.get("/api/events", (_req, res) => {
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "gitkeep", protocol: 1, pid: process.pid, mode: currentMode }));
 
 app.get("/api/setup", async (_req, res) => {
-  setup = { ...setup, gh: await checkGh(), harnesses: await harnessInfos() };
+  setup = { ...setup, gh: currentMode === "live" ? await checkGh() : "unknown", harnesses: currentMode === "live" ? await harnessInfos() : [] };
   res.json(setup);
 });
 
 app.get("/api/harnesses", async (_req, res) => {
-  res.json({ harnesses: await harnessInfos() });
+  res.json({ harnesses: currentMode === "live" ? await harnessInfos() : [] });
 });
 
 app.post("/api/harnesses/:id", async (req, res) => {
@@ -460,16 +545,19 @@ app.post("/api/harnesses/:id", async (req, res) => {
   if (!registry.get(id)) return res.status(404).json({ error: "Unknown harness" });
   if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled must be a boolean" });
   await updateStore((store) => { store.harnesses[id] = req.body.enabled; });
-  await registry.pollOnce();
-  await updateAllVillages();
+  if (currentMode === "live") {
+    await registry.pollOnce();
+    await updateAllVillages();
+  }
   await pushSnapshot();
-  res.json({ harnesses: await harnessInfos() });
+  res.json({ harnesses: currentMode === "live" ? await harnessInfos() : [] });
 });
 
 app.post("/api/opencode/start", async (_req, res) => {
+  if (offlineDemo) return res.status(409).json({ error: "Live accounts are disabled by GITKEEP_OFFLINE_DEMO." });
   try {
+    await setMode("live", false);
     setup = { ...setup, ...await startOpenCode(), gh: await checkGh() };
-    currentMode = "live";
     await updateAllVillages();
     await connectStream();
     await pushSnapshot();
@@ -494,7 +582,6 @@ app.post("/api/repositories", async (req, res) => {
       if (found) Object.assign(found, village);
       else store.villages.push(village);
     });
-    currentMode = "live";
     await updateAllVillages();
     await pushSnapshot();
     res.status(201).json(village);
@@ -552,6 +639,7 @@ function normalizeProjectItem(value: unknown): GitHubProjectItem {
     ? (content.repository as Record<string, unknown>).nameWithOwner
     : content.repository;
   const kind = String(content.type ?? content.__typename ?? (typeof content.number === "number" ? "Issue" : "Draft"));
+  const rawStatus = typeof item.status === "string" ? item.status.trim() : "";
   return {
     id: String(item.id ?? content.id ?? ""),
     title: String(content.title ?? item.title ?? "Untitled item"),
@@ -560,7 +648,97 @@ function normalizeProjectItem(value: unknown): GitHubProjectItem {
     repository: typeof repo === "string" ? repo : undefined,
     url: typeof content.url === "string" ? content.url : undefined,
     body: typeof content.body === "string" ? content.body : undefined,
+    ...(rawStatus ? { status: rawStatus } : {}),
   };
+}
+
+async function listGitHubProjects(owners: string[]): Promise<GitHubProject[]> {
+  const results = await Promise.all(owners.map(async (owner) => {
+    try {
+      const { stdout } = await execFileAsync("gh", ["project", "list", "--owner", owner, "--limit", "100", "--format", "json"], { timeout: 15000, maxBuffer: 2_000_000 });
+      const rawProjects = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
+      const projectList = Array.isArray(rawProjects) ? rawProjects : Array.isArray(rawProjects.projects) ? rawProjects.projects : [];
+      return projectList.map((item) => normalizeProject(item, owner)).filter((project) => project.number > 0);
+    } catch {
+      return [];
+    }
+  }));
+  return results.flat();
+}
+
+async function listProjectItems(project: Pick<GitHubProject, "owner" | "number">): Promise<GitHubProjectItem[]> {
+  const { stdout } = await execFileAsync("gh", [
+    "project", "item-list", String(project.number), "--owner", project.owner, "--format", "json", "--limit", "100",
+  ], { timeout: 15000, maxBuffer: 2_000_000 });
+  const raw = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
+  const items = Array.isArray(raw) ? raw : Array.isArray(raw.items) ? raw.items : [];
+  return items.map(normalizeProjectItem);
+}
+
+async function ghViewerLogin(): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync("gh", ["api", "user", "--jq", ".login"], { timeout: 10000 });
+    const login = stdout.trim();
+    return login || null;
+  } catch {
+    return null;
+  }
+}
+
+function projectKey(owner: string, number: number) {
+  return `${owner}:${number}`;
+}
+
+const normalizeStatusToken = (value: string) => value.trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+
+/** Moves an issue to "In progress" on every accessible project board that contains it. */
+async function moveIssueToInProgress(repository: string, issueNumber: number, issueUrl: string): Promise<{ moved: string[]; error?: string }> {
+  const [repoOwner, viewer] = [repository.split("/")[0], await ghViewerLogin()];
+  const owners = [...new Set([repoOwner, viewer].filter((owner): owner is string => Boolean(owner)))];
+  const projects = await listGitHubProjects(owners);
+  const moved: string[] = [];
+  const errors: string[] = [];
+  for (const project of projects) {
+    try {
+      const items = await listProjectItems(project);
+      const item = items.find((candidate) => {
+        if (!candidate.type.includes("issue")) return false;
+        if (issueUrl && candidate.url && candidate.url.toLowerCase() === issueUrl.toLowerCase()) return true;
+        return candidate.repository?.toLowerCase() === repository.toLowerCase() && candidate.number === issueNumber;
+      });
+      if (!item) continue;
+      const key = projectKey(project.owner, project.number);
+      if (normalizeStatusToken(item.status ?? "") === "in progress") {
+        moved.push(key);
+        continue;
+      }
+      const fieldOutput = await execFileAsync("gh", [
+        "project", "field-list", String(project.number), "--owner", project.owner, "--format", "json",
+      ], { timeout: 15000, maxBuffer: 2_000_000 });
+      const rawFields = parseJsonOutput(fieldOutput.stdout) as Record<string, unknown> | unknown[];
+      const fields = (Array.isArray(rawFields) ? rawFields : Array.isArray(rawFields.fields) ? rawFields.fields : []) as Record<string, unknown>[];
+      const optionFor = (field: Record<string, unknown>) => {
+        const options = Array.isArray(field.options) ? field.options as Record<string, unknown>[] : [];
+        const option = options.find((candidate) => normalizeStatusToken(String(candidate.name ?? "")) === "in progress");
+        return option ? { fieldId: String(field.id ?? ""), optionId: String(option.id ?? "") } : null;
+      };
+      const statusField = fields.find((field) => normalizeStatusToken(String(field.name ?? "")) === "status");
+      const target = (statusField ? optionFor(statusField) : null) ?? fields.map(optionFor).find((candidate) => candidate !== null);
+      if (!target?.fieldId || !target.optionId || !item.id || !project.id) continue;
+      await execFileAsync("gh", [
+        "project", "item-edit",
+        "--project-id", project.id,
+        "--id", item.id,
+        "--field-id", target.fieldId,
+        "--single-select-option-id", target.optionId,
+      ], { timeout: 15000, maxBuffer: 1_000_000 });
+      moved.push(key);
+    } catch (error) {
+      const detail = error as NodeJS.ErrnoException & { stderr?: string };
+      errors.push(detail.stderr?.trim() || (error instanceof Error ? error.message : "Could not update project status"));
+    }
+  }
+  return { moved, error: errors[0] };
 }
 
 function villageForRequest(id: string) {
@@ -573,9 +751,9 @@ app.get("/api/github/:id", async (req, res) => {
   const repository = remoteRepository(village);
   if (!repository) return res.status(400).json({ error: "This village has no selected GitHub remote" });
   try {
-    const [issueOutput, userOutput] = await Promise.all([
+    const [issueOutput, viewer] = await Promise.all([
       execFileAsync("gh", ["issue", "list", "--repo", repository, "--state", "open", "--limit", "100", "--json", "number,title,body,labels,state,url"], { timeout: 15000, maxBuffer: 2_000_000 }),
-      execFileAsync("gh", ["api", "user", "--jq", ".login"], { timeout: 10000 }).catch(() => null),
+      ghViewerLogin(),
     ]);
     const rawIssues = parseJsonOutput(issueOutput.stdout);
     const issues: GitHubIssue[] = (Array.isArray(rawIssues) ? rawIssues : []).map((raw) => {
@@ -590,20 +768,15 @@ app.get("/api/github/:id", async (req, res) => {
         labels,
       };
     });
-    const owners = [...new Set([repository.split("/")[0], userOutput?.stdout.trim()].filter((owner): owner is string => Boolean(owner)))];
-    const projectResults = await Promise.all(owners.map(async (owner) => {
-      try {
-        const { stdout } = await execFileAsync("gh", ["project", "list", "--owner", owner, "--limit", "100", "--format", "json"], { timeout: 15000, maxBuffer: 2_000_000 });
-        const rawProjects = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
-        const projectList = Array.isArray(rawProjects) ? rawProjects : Array.isArray(rawProjects.projects) ? rawProjects.projects : [];
-        return projectList.map((item) => normalizeProject(item, owner)).filter((project) => project.number > 0);
-      } catch {
-        return [];
-      }
+    const owners = [...new Set([repository.split("/")[0], viewer].filter((owner): owner is string => Boolean(owner)))];
+    const projects = await listGitHubProjects(owners);
+    const projectItems: Record<string, GitHubProjectItem[]> = {};
+    await Promise.all(projects.map(async (project) => {
+      const key = projectKey(project.owner, project.number);
+      projectItems[key] = await listProjectItems(project).catch(() => []);
     }));
-    const projects = projectResults.flat();
     const projectError = projects.length ? undefined : "Projects could not be loaded; GitHub CLI may need the Projects permission scope.";
-    res.json({ repository, remotes: village.remotes ?? [], githubRemote: village.githubRemote, issues, projects, projectError });
+    res.json({ repository, remotes: village.remotes ?? [], githubRemote: village.githubRemote, issues, projects, projectItems, projectError });
   } catch (error) {
     const detail = error as NodeJS.ErrnoException & { stderr?: string };
     const message = detail.code === "ENOENT"
@@ -621,12 +794,7 @@ app.get("/api/github/:id/projects/:owner/:number/items", async (req, res) => {
   const owner = req.params.owner;
   if (!repository || !/^[A-Za-z0-9-]+$/.test(owner) || !Number.isInteger(number) || number < 1) return res.status(400).json({ error: "Invalid repository or project" });
   try {
-    const { stdout } = await execFileAsync("gh", [
-      "project", "item-list", String(number), "--owner", owner, "--format", "json", "--limit", "100",
-    ], { timeout: 15000, maxBuffer: 2_000_000 });
-    const raw = parseJsonOutput(stdout) as Record<string, unknown> | unknown[];
-    const items = Array.isArray(raw) ? raw : Array.isArray(raw.items) ? raw.items : [];
-    res.json({ items: items.map(normalizeProjectItem) });
+    res.json({ items: await listProjectItems({ owner, number }) });
   } catch (error) {
     const detail = error as NodeJS.ErrnoException & { stderr?: string };
     res.status(502).json({ error: detail.stderr?.trim() || "Could not load project items" });
@@ -756,6 +924,24 @@ app.get("/api/repositories/:id/worktrees", async (req, res) => {
   }
 });
 
+app.get("/api/repositories/:id/models", async (req, res) => {
+  const village = (await readStore()).villages.find((item) => item.id === req.params.id);
+  if (!village) return res.status(404).json({ error: "Village not found" });
+  try {
+    res.json(await listOpenCodeModels(village.path));
+  } catch (error) {
+    res.status(503).json({ error: error instanceof Error ? error.message : "OpenCode models are unavailable", models: [], defaultModel: null });
+  }
+});
+
+app.get("/api/opencode/models", async (_req, res) => {
+  try {
+    res.json(await listOpenCodeModels());
+  } catch (error) {
+    res.status(503).json({ error: error instanceof Error ? error.message : "OpenCode models are unavailable", models: [], defaultModel: null });
+  }
+});
+
 app.post("/api/github/:id/dispatch", async (req, res) => {
   if (req.body?.confirmed !== true) return res.status(400).json({ error: "Explicit confirmation is required" });
   const store = await readStore();
@@ -768,6 +954,8 @@ app.post("/api/github/:id/dispatch", async (req, res) => {
   if (typeof req.body?.prompt !== "string" || req.body.prompt.trim().length < 5 || req.body.prompt.length > 12000) {
     return res.status(400).json({ error: "Enter a task prompt between 5 and 12,000 characters" });
   }
+  const model = req.body?.model == null ? undefined : parseModel(req.body.model);
+  if (req.body?.model != null && !model) return res.status(400).json({ error: "Choose a valid OpenCode model" });
   try {
     const { stdout: worktreeOutput } = await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: village.path, timeout: 5000 });
     const allowedPaths = worktreeOutput.split(/\n\n+/).map((block) => block.match(/^worktree (.+)$/m)?.[1]).filter(Boolean);
@@ -781,7 +969,13 @@ app.post("/api/github/:id/dispatch", async (req, res) => {
     ], { timeout: 15000, maxBuffer: 1_000_000 });
     const issue = parseJsonOutput(issueOutput) as Record<string, unknown>;
     if (String(issue.state).toUpperCase() !== "OPEN") return res.status(400).json({ error: "Only open repository issues can be dispatched" });
-    const session = await createOpenCodeSession(worktreePath, `GitHub #${issueNumber}: ${String(issue.title ?? "").slice(0, 120)}`);
+    if (model) {
+      const available = await listOpenCodeModels(worktreePath).catch(() => null);
+      if (available && !available.models.some((item) => item.providerID === model.providerID && item.id === model.id)) {
+        return res.status(400).json({ error: "Choose an available OpenCode model" });
+      }
+    }
+    const session = await createOpenCodeSession(worktreePath, `GitHub #${issueNumber}: ${String(issue.title ?? "").slice(0, 120)}`, model);
     const finalPrompt = [
       req.body.prompt.trim(),
       "",
@@ -798,9 +992,16 @@ app.post("/api/github/:id/dispatch", async (req, res) => {
       .catch(() => {
         broadcast({ type: "dispatch.error", message: "OpenCode could not start the quest prompt." });
       });
+    const projectUpdate = await moveIssueToInProgress(repository, issueNumber, String(issue.url ?? "")).catch((error) => ({
+      moved: [] as string[],
+      error: error instanceof Error ? error.message : "Could not update project status",
+    }));
     await updateAllVillages();
     await pushSnapshot();
-    res.status(202).json({ sessionId: session.id, issueNumber, worktreePath });
+    res.status(202).json({
+      sessionId: session.id, issueNumber, worktreePath, model: model ?? null,
+      movedProjects: projectUpdate.moved, projectMoveError: projectUpdate.error,
+    });
   } catch (error) {
     res.status(502).json({ error: error instanceof Error ? error.message : "Could not dispatch this issue" });
   }
@@ -833,8 +1034,20 @@ app.delete("/api/repositories/:id", async (req, res) => {
 });
 
 app.post("/api/demo", async (_req, res) => {
-  currentMode = "demo";
+  await setMode("demo");
+  res.json({ mode: currentMode });
+});
+
+app.post("/api/demo/reset", async (_req, res) => {
+  await setMode("demo");
+  await updateStore((store) => { delete store.prUserSeen["gitkeep:pr-seen:demo"]; });
   await pushSnapshot();
+  res.json({ mode: currentMode, reset: true });
+});
+
+app.post("/api/live", async (_req, res) => {
+  if (offlineDemo) return res.status(409).json({ error: "Live accounts are disabled by GITKEEP_OFFLINE_DEMO." });
+  await setMode("live");
   res.json({ mode: currentMode });
 });
 
@@ -1018,6 +1231,61 @@ registerBalladRoutes(app, {
 
 registerSettingsRoutes(app);
 
+const integrations = new IntegrationManager();
+registerIntegrationRoutes(app, integrations);
+onIntegrationEvents(integrations, (type, payload) => broadcast({ type, payload }));
+
+let liveServicesStarted = false;
+let modeTransition = Promise.resolve();
+
+async function startLiveServices() {
+  if (currentMode !== "live" || liveServicesStarted) return;
+  liveServicesStarted = true;
+  try {
+    registry.start(async () => (await readStore()).harnesses);
+    await Promise.all([connectors.start(), integrations.start()]);
+    prPoller.start();
+  } catch (error) {
+    liveServicesStarted = false;
+    throw error;
+  }
+}
+
+function setMode(mode: "demo" | "live", discover = true): Promise<void> {
+  const transition = modeTransition.then(() => applyMode(mode, discover), () => applyMode(mode, discover));
+  modeTransition = transition.then(() => undefined, () => undefined);
+  return transition;
+}
+
+async function applyMode(mode: "demo" | "live", discover: boolean): Promise<void> {
+  if (mode === "live" && offlineDemo) throw new Error("Live accounts are disabled by GITKEEP_OFFLINE_DEMO.");
+  currentMode = mode;
+  if (mode === "demo") {
+    liveServicesStarted = false;
+    registry.stop();
+    openCodeStream?.close();
+    openCodeStream = null;
+    reconnecting = false;
+    setup = { ...setup, opencode: "stopped", opencodeUrl: undefined, gh: "unknown", harnesses: undefined, message: "Live monitoring is paused in demo mode." };
+    agents = [];
+    externalAgents = [];
+    villageDirectories = [];
+    await Promise.allSettled([prPoller.stop(), connectors.stop(), integrations.stop()]);
+    prPoller.clear();
+    await updateStore((store) => { store.mode = mode; });
+  } else {
+    await updateStore((store) => { store.mode = mode; });
+    if (discover) setup = { ...await discoverOpenCode(), notificationsEnabled: (await readStore()).notificationsEnabled };
+    setup = { ...setup, gh: await checkGh() };
+    await startLiveServices();
+    if (setup.opencode === "connected") {
+      await updateAllVillages();
+      await connectStream();
+    }
+  }
+  await pushSnapshot();
+}
+
 app.get("/api/ballad-settings", async (_req, res) => res.json({ model: (await readStore()).ballad.model ?? null }));
 app.post("/api/ballad-settings", async (req, res) => {
   const model = typeof req.body?.model === "string" && req.body.model.length < 200 ? req.body.model : undefined;
@@ -1030,38 +1298,44 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 async function start() {
-  setup = await discoverOpenCode();
-  setup = { ...setup, gh: await checkGh() };
   const store = await readStore();
+  currentMode = offlineDemo ? "demo" : store.mode;
   prEnvironmentMappings = store.prEnvironmentMappings;
   setup = { ...setup, notificationsEnabled: store.notificationsEnabled };
-  if (store.villages.length) currentMode = "live";
+  if (currentMode === "live") {
+    setup = await discoverOpenCode();
+    setup = { ...setup, gh: await checkGh(), notificationsEnabled: store.notificationsEnabled };
+  } else {
+    setup = { ...setup, opencode: "stopped", gh: "unknown", message: "Live monitoring is paused in demo mode." };
+  }
   registry.on("change", () => {
+    if (currentMode !== "live") return;
     void updateExternalAgents().then(pushSnapshot).catch(() => undefined);
   });
-  registry.start(async () => (await readStore()).harnesses);
-  prPoller.start();
-  void connectors.start().catch(() => undefined);
   stats = await createStatsService({ realmForCwd: (cwd) => villageDirectories.filter((item) => cwd === item.path || cwd.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0]?.villageId });
   registerStatsRoutes(app, stats);
   registerPomodoroRoutes(app, await createPomodoroStore(), () => stats);
   onStatsEvents(stats, broadcast);
   registry.on("activity", (record) => {
+    if (currentMode !== "live") return;
     stats?.record({ type: "activity", ...record });
     if (record.harness === "opencode") return;
     void (async () => {
       const current = await readStore();
-      if (!current.universalMode) return;
-      if (record.kind === "spawn" && current.chronicle.some((entry) => entry.sessionId === record.sessionId)) return;
       const match = matchVillageDirectory(record.cwd, villageDirectories);
+      if (!match && !current.universalMode) return;
+      if (record.kind === "spawn" && current.chronicle.some((entry) => entry.sessionId === record.sessionId)) return;
       const agent = externalAgents.find((item) => item.harness === record.harness && item.sessionId === record.sessionId);
       const entry: ChronicleEntry = {
         id: randomUUID(), at: new Date(record.ts).toISOString(), sessionId: record.sessionId,
+        parentSessionId: record.parentSessionId,
         agentName: agent?.name ?? pickAgentName(record.sessionId, new Set()),
         state: record.kind === "complete" ? "complete" : "working",
         toolName: safeToolName(record.toolName),
+        activity: record.activity,
         villageId: match?.villageId ?? "unknown",
-        summary: record.kind === "spawn" ? "session started" : record.kind === "complete" ? "session completed" : "tool called",
+        summary: record.summary === "agent output" && record.parentSessionId ? "subagent response" : record.summary ?? (record.kind === "spawn" ? "session started" : record.kind === "complete" ? "session completed" : "tool called"),
+        content: safeLogContent(record.content),
       };
       await addChronicle(entry);
       broadcast({ type: "entry", entry });
@@ -1071,37 +1345,47 @@ async function start() {
     dashboard.merged.forEach((pr) => stats?.record({ type: "pr", kind: "merged", id: pr.id }));
     dashboard.reviewed.forEach((pr) => stats?.record({ type: "pr", kind: "reviewed", id: pr.id }));
   });
-  if (setup.opencode === "connected") {
-    await updateAllVillages();
-    await connectStream();
-  } else if (store.villages.length || store.universalMode) {
-    await updateAllVillages();
+  if (currentMode === "live") {
+    await startLiveServices();
+    if (setup.opencode === "connected") {
+      await updateAllVillages();
+      await connectStream();
+    } else if (store.villages.length || store.universalMode) {
+      await updateAllVillages();
+    }
+  } else {
+    await Promise.all([connectors.start(false), integrations.prepare()]);
   }
   const webRoot = process.env.GITKEEP_WEB_ROOT ? resolve(process.env.GITKEEP_WEB_ROOT) : join(__dirname, "../dist");
   if (isProduction || existsSync(join(webRoot, "index.html"))) {
     app.use(express.static(webRoot));
     app.get("*", async (_req, res) => res.sendFile(join(webRoot, "index.html")));
   }
-  app.listen(PORT, HOST, () => console.log(`Gitkeep bridge listening on http://${HOST}:${PORT}`));
+  const listener = app.listen(PORT, HOST, () => console.log(`Gitkeep bridge listening on http://${HOST}:${PORT}`));
   const reconcileTimer = setInterval(async () => {
     await updateAllVillages();
     await pushSnapshot();
   }, 30_000);
   let stopping = false;
-  const shutdown = async () => {
+  const shutdown = async (exitCode = 0) => {
     if (stopping) return;
     stopping = true;
     clearInterval(reconcileTimer);
     if (persistTimer) clearTimeout(persistTimer);
     if (usageRefreshTimer) clearTimeout(usageRefreshTimer);
     registry.stop();
-    prPoller.stop?.();
     openCodeStream?.close();
     const deadline = setTimeout(() => process.exit(1), 4000);
     deadline.unref();
-    await Promise.allSettled([stats?.flush(), connectors.stop(), updateStore(() => undefined)]);
-    process.exit(0);
+    await Promise.allSettled([stats?.flush(), prPoller.stop(), connectors.stop(), integrations.stop(), updateStore(() => undefined)]);
+    process.exit(exitCode);
   };
+  listener.on("error", (error: NodeJS.ErrnoException) => {
+    console.error(error.code === "EADDRINUSE"
+      ? `Gitkeep cannot start: port ${PORT} is already in use.`
+      : `Gitkeep could not listen on ${HOST}:${PORT}: ${error.message}`);
+    void shutdown(1);
+  });
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
 }

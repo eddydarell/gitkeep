@@ -2,7 +2,7 @@ import { open, stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import type { AgentActivity, AgentState, HarnessId, ModelIdentity, TokenCounts } from "../../src/types.js";
 import { activityForTool } from "../../src/activity.js";
-import { safeToolName } from "../privacy.js";
+import { safeLogContent, safeToolName } from "../privacy.js";
 import type { ActivityRecord, HarnessSession } from "./types.js";
 
 export const WORKING_WINDOW_MS = 20_000;
@@ -33,9 +33,12 @@ export interface TailAccum {
 }
 
 export interface TailEvent {
-  kind: "tool" | "complete";
+  kind: "tool" | "complete" | "output";
   ts: number;
   toolName?: string;
+  activity?: AgentActivity;
+  summary?: string;
+  content?: string;
 }
 
 export type Reducer = (acc: TailAccum, line: string) => TailEvent[];
@@ -96,12 +99,17 @@ export function activityForHarnessTool(name: string | undefined): AgentActivity 
 }
 
 /** Records a tool call on the session and returns the matching event. */
-export function startTool(acc: TailAccum, rawName: unknown, ts: number): TailEvent {
+export function startTool(acc: TailAccum, rawName: unknown, ts: number, rawInput?: unknown): TailEvent {
   const name = safeToolName(rawName);
+  const activity = activityForHarnessTool(name);
+  const content = safeLogContent(rawInput);
   acc.done = false;
   acc.toolName = name;
-  acc.activity = activityForHarnessTool(name);
-  return { kind: "tool", ts, toolName: name };
+  acc.activity = activity;
+  return {
+    kind: "tool", ts, toolName: name, activity, content,
+    ...(content ? { summary: activity === "shell" ? "shell command" : "tool input" } : {}),
+  };
 }
 
 export function finishTurn(acc: TailAccum, ts: number): TailEvent {
@@ -234,7 +242,11 @@ export class Tailer {
   }
 
   private record(state: FileState, event: TailEvent): ActivityRecord {
-    return { harness: this.options.harness, sessionId: state.acc.sessionId, cwd: state.acc.cwd ?? "", kind: event.kind, ts: event.ts, toolName: event.toolName };
+    return {
+      harness: this.options.harness, sessionId: state.acc.sessionId, cwd: state.acc.cwd ?? "",
+      kind: event.kind, ts: event.ts, toolName: event.toolName, parentSessionId: state.acc.parentSessionId, activity: event.activity,
+      summary: event.summary, content: event.content,
+    };
   }
 
   private async readNew(state: FileState, size: number): Promise<TailEvent[]> {

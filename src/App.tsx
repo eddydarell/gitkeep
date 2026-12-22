@@ -8,7 +8,7 @@ import {
   Music2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { mountVillageScene, type Phase, type SceneHandle, type ThreatKind, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
+import { mountVillageScene, type Phase, type SceneHandle, type SceneMode, type ThreatKind, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
 import { GitTreePanel } from "./components/GitTreePanel";
 import { CelebrationToasts, TrophyPanel } from "./components/TrophyPanel";
 import { Trophy as TrophyIcon } from "lucide-react";
@@ -23,25 +23,38 @@ import { demoBallad, fetchBallad, markBalladPerformed } from "./ballad";
 import { QuestBoard } from "./components/QuestBoard";
 import { PrPanel } from "./components/PrPanel";
 import { usePrDashboard } from "./usePrDashboard";
+import { prSeenStorageKey } from "./prSeen";
 import { useSignals } from "./useSignals";
+import { useIntegrations } from "./useIntegrations";
 import { WorkBoard, Connector } from "./components/WorkBoard";
 import { ConnectorGuide } from "./components/ConnectorGuide";
-import { SettingsWindow } from "./components/SettingsWindow";
+import { SettingsWindow, type SettingsTab } from "./components/SettingsWindow";
+import { IntegrationSettings } from "./components/IntegrationSettings";
+import { HeraldPanel } from "./components/HeraldPanel";
 import { PomodoroSettings } from "./components/PomodoroSettings";
 import { AudioTab } from "./components/PomodoroTabs";
 import { actionableSignals } from "./signalTypes";
 import { HudPanel } from "./components/HudPanel";
 import { PomodoroLauncher } from "./components/PomodoroLauncher";
 import { PomodoroPanel } from "./components/PomodoroPanel";
+import type { PomodoroTabId } from "./components/PomodoroPanel";
+import { ChronosChat } from "./components/ChronosChat";
 import { PomodoroFloat } from "./components/PomodoroFloat";
 import { GravePanel } from "./components/GravePanel";
+import { ChronicleDetail } from "./components/ChronicleDetail";
+import { CommandPalette } from "./components/CommandPalette";
+import "./components/CommandPalette.css";
+import { TodayPanel } from "./components/TodayPanel";
+import "./components/TodayPanel.css";
+import type { Command } from "./commandPalette";
 import type { GraveRecord } from "./scene/world/graveRecords";
 import { usePomodoro } from "./usePomodoro";
 import { usePomodoroMusic } from "./usePomodoroMusic";
-import { KIND_LABEL, currentStep, formatClock, isRunning, remainingMs, sceneState, type Announcement, type PomodoroPhase } from "./pomodoro";
+import { cycleMusicPreset, KIND_LABEL, currentStep, formatClock, isRunning, remainingMs, type Announcement, type PomodoroPhase, type PomodoroRun } from "./pomodoro";
 import type { StartOptions } from "./usePomodoro";
 import { AttributionsModal } from "./components/AttributionsModal";
 import { UnitSettings } from "./components/UnitSettings";
+import { QuestDefaultsSettings } from "./components/QuestDefaultsSettings";
 import { HARNESS_LABELS } from "./harness";
 import { HarnessSettings } from "./components/HarnessSettings";
 import { OllamaSettings } from "./components/OllamaSettings";
@@ -53,7 +66,7 @@ import { villageAudio } from "./scene/VillageAudio";
 import { useAttentionAlerts } from "./useAttentionAlerts";
 import { visibleInVillage, agentActivity } from "./scene/Behavior";
 import { ACTIVITY_LABEL } from "./scene/agents/poses";
-import { formatDelta, formatTokens, formatUsd, rollup, shortModel, totalTokens } from "./format";
+import { agentCountLabel, formatDelta, formatTokens, formatUsd, rollup, shortModel, totalTokens } from "./format";
 import { DEMO_FACTS, SANTA_LINES, chatterLines, pickLine, type ChatterInput } from "./chatter";
 import type { Agent, AgentActivity, ChronicleEntry, RepoFacts, Snapshot, UsageSummary, Village } from "./types";
 import { realmName, universalAgents } from "./universal";
@@ -183,8 +196,9 @@ const ACTIVITY_PHRASE: Record<AgentActivity, string> = {
   working: "is working", permission: "is waiting for your approval", sleeping: "is sleeping while its apprentices work",
 };
 
-/** Plain-language description of an event, built only from its neutral activity. */
+/** Uses neutral activity for metadata-only entries and labels recorded details. */
 function describeEntry(entry: ChronicleEntry) {
+  if (entry.content) return entry.summary;
   if (entry.activity && /tool|text|reasoning|step|skill|compaction|shell|permission|retry/i.test(entry.summary)) {
     const outcome = /tool success/i.test(entry.summary) ? "finished a tool call" : /tool failed/i.test(entry.summary) ? "had a tool call fail" : ACTIVITY_PHRASE[entry.activity];
     return `${entry.agentName} ${outcome}`;
@@ -203,16 +217,21 @@ function App() {
   const quality = useQuality();
   const prEventRef = useRef<(message: { type?: string }) => void>(() => undefined);
   const signalEventRef = useRef<(message: { type?: string; payload?: unknown }) => void>(() => undefined);
+  const integrationEventRef = useRef<(message: { type?: string; payload?: unknown }) => void>(() => undefined);
   const [showWorkBoard, setShowWorkBoard] = useState(false);
   const [showPrs, setShowPrs] = useState(false);
+  const [showHerald, setShowHerald] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [demoAgents, setDemoAgents] = useState(DEMO_AGENTS);
   const [demoApprentice, setDemoApprentice] = useState(false);
   const [demoChronicle, setDemoChronicle] = useState(DEMO_CHRONICLE);
+  const [demoResetVersion, setDemoResetVersion] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [chronicleSelection, setChronicleSelection] = useState<ChronicleEntry | null>(null);
   const [activeVillageId, setActiveVillageId] = useState<string | null>(() => (typeof window === "undefined" ? null : window.localStorage.getItem(REALM_KEY)));
   const [changingUniversal, setChangingUniversal] = useState(false);
-  const [mode, setMode] = useState<"overview" | "follow">("overview");
+  const [mode, setMode] = useState<SceneMode>("overview");
   const [showSetup, setShowSetup] = useState(false);
   const [showAttributions, setShowAttributions] = useState(false);
   const [clock, setClock] = useState<{ label: string; phase: Phase } | null>(null);
@@ -222,14 +241,24 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState(0);
   const [sceneReady, setSceneReady] = useState(false);
+  const [sceneEnabled, setSceneEnabled] = useState(() => window.localStorage.getItem("gitkeep-scene-enabled") !== "off");
+  const [sceneFailed, setSceneFailed] = useState(false);
   const [error, setError] = useState("");
   const [playbackSpeed, setPlaybackSpeed] = useState(() => {
     const saved = typeof window === "undefined" ? 1 : Number(window.localStorage.getItem(SPEED_KEY));
     return PLAYBACK_SPEEDS.includes(saved) ? saved : 1;
   });
   const [showQuestBoard, setShowQuestBoard] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
+  const [showToday, setShowToday] = useState(false);
   const [showTrophies, setShowTrophies] = useState(false);
   const [showPomodoro, setShowPomodoro] = useState(false);
+  const [showChronos, setShowChronos] = useState(false);
+  const [pomodoroInitialTab, setPomodoroInitialTab] = useState<PomodoroTabId>("timer");
+  const [chronosBubble, setChronosBubble] = useState<{ id: number; text: string } | null>(null);
+  const pomodoroRunRef = useRef<PomodoroRun | null>(null);
+  const chronosBubbleId = useRef(0);
+  const chronosBubbleTimer = useRef<number | null>(null);
   const [grave, setGrave] = useState<GraveRecord | null>(null);
   const [floatOpen, setFloatOpen] = useState(false);
   const [cinematic, setCinematic] = useState(false);
@@ -247,12 +276,18 @@ function App() {
   const [showBallad, setShowBallad] = useState(false);
   const [showSpotify, setShowSpotify] = useState(false);
   const [showAlbum, setShowAlbum] = useState(false);
-  const spotify = useSpotify(true);
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get("spotify") !== "open") return;
-    setShowSpotify(true);
-    url.searchParams.delete("spotify");
+    if (url.searchParams.get("spotify") === "open") {
+      setShowSpotify(true);
+      url.searchParams.delete("spotify");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      return;
+    }
+    if (url.searchParams.get("integrations") !== "open") return;
+    setSettingsTab("integrations");
+    setShowSetup(true);
+    url.searchParams.delete("integrations");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, []);
   const [worldThreat, setWorldThreat] = useState<ThreatKind | null>(null);
@@ -341,6 +376,7 @@ function App() {
       if (update.type === "pr.seen") window.dispatchEvent(new CustomEvent("gitkeep-pr-seen", { detail: (update as { payload?: unknown }).payload }));
       prEventRef.current(update);
       signalEventRef.current(update as { type?: string; payload?: unknown });
+      integrationEventRef.current(update as { type?: string; payload?: unknown });
       handleStatsMessage(update as unknown as StatsMessage);
     };
     events.onerror = () => setError("Bridge reconnecting…");
@@ -353,18 +389,57 @@ function App() {
 
   const modeIsDemo = snapshot?.mode !== "live";
   const villages = useMemo(() => [DEMO_VILLAGE, ...(snapshot?.villages ?? []).filter((village) => !village.demo)], [snapshot?.villages]);
-  const selectedVillage = villages.find((v) => v.id === activeVillageId) ?? villages.find((v) => v.demo) ?? villages[0] ?? DEMO_VILLAGE;
+  const selectedVillage = modeIsDemo ? DEMO_VILLAGE : villages.find((v) => v.id === activeVillageId) ?? villages.find((v) => v.demo) ?? villages[0] ?? DEMO_VILLAGE;
   const selectedVillageRef = useRef(selectedVillage);
   selectedVillageRef.current = selectedVillage;
   const isDemoVillage = modeIsDemo || selectedVillage.demo === true;
+  const spotify = useSpotify(!isDemoVillage);
   const universalMode = snapshot?.universalMode === true;
-  const prs = usePrDashboard({ demo: isDemoVillage, onAnnounce: (list) => sceneRef.current?.announcePrs(list) });
+  const prs = usePrDashboard({ demo: isDemoVillage, resetVersion: demoResetVersion, onAnnounce: (list) => sceneRef.current?.announcePrs(list) });
   prEventRef.current = prs.handleEvent;
-  const signals = useSignals({ demo: isDemoVillage, onAnnounce: (text) => sceneRef.current?.announceWork(text) });
+  const signals = useSignals({ demo: isDemoVillage, resetVersion: demoResetVersion, onAnnounce: (text) => sceneRef.current?.announceWork(text) });
   signalEventRef.current = signals.handleEvent;
+  const integrations = useIntegrations({ demo: isDemoVillage, onAnnounce: (text) => sceneRef.current?.announceHerald(text) });
+  integrationEventRef.current = integrations.handleEvent;
+  const selectVillage = async (id: string) => {
+    const enteringDemo = id === DEMO_VILLAGE.id;
+    const targetMode = enteringDemo ? "demo" : "live";
+    if (snapshot?.mode !== targetMode) {
+      try {
+        const response = await fetch(`${API}/${enteringDemo ? "demo" : "live"}`, { method: "POST", headers: { "X-Gitkeep-Request": "1" } });
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        if (!response.ok) throw new Error(body.error ?? "Could not change the workspace mode");
+        await loadSnapshot();
+      } catch (issue) {
+        setError(issue instanceof Error ? issue.message : "Could not change the workspace mode");
+        return;
+      }
+    }
+    setActiveVillageId(id);
+    setSelectedId(null);
+    setMode("overview");
+  };
+  const resetDemo = async () => {
+    try {
+      const response = await fetch(`${API}/demo/reset`, { method: "POST", headers: { "X-Gitkeep-Request": "1" } });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "Could not reset demo data");
+      setActiveVillageId(DEMO_VILLAGE.id);
+      setSelectedId(null);
+      setDemoAgents(DEMO_AGENTS);
+      setDemoApprentice(false);
+      setDemoChronicle(DEMO_CHRONICLE);
+      try { window.localStorage.removeItem(prSeenStorageKey(undefined, true)); } catch { /* The server reset still clears demo marks. */ }
+      setDemoResetVersion((version) => version + 1);
+      setError("");
+      await loadSnapshot();
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "Could not reset demo data");
+    }
+  };
   const workCount = useMemo(() => actionableSignals(signals.board.signals).length, [signals.board.signals]);
   const workHasIssues = signals.board.problems.length > 0 || signals.board.connectors.some((connector) => connector.enabled && !["connected", "connecting"].includes(connector.state));
-  useEffect(() => { sceneRef.current?.setPrDashboard(prs.dashboard); }, [prs.dashboard]);
+  useEffect(() => { sceneRef.current?.setPrDashboard(prs.dashboard); }, [prs.dashboard, sceneReady]);
   const agents = useMemo(() => {
     if (!universalMode && (modeIsDemo || selectedVillage.demo)) {
       const demo = [...demoAgents, ...(demoApprentice ? [DEMO_APPRENTICE] : [])];
@@ -406,6 +481,13 @@ function App() {
   });
   pomodoroPrefsRef.current = pomodoro.prefs;
   const pomodoroRun = pomodoro.run && !pomodoro.run.finished ? pomodoro.run : null;
+  pomodoroRunRef.current = pomodoroRun;
+  useEffect(() => {
+    if (pomodoroRun) return;
+    if (chronosBubbleTimer.current !== null) window.clearTimeout(chronosBubbleTimer.current);
+    chronosBubbleTimer.current = null;
+    setChronosBubble(null);
+  }, [pomodoroRun]);
   const pomodoroPhase = pomodoroRun ? currentStep(pomodoroRun).phase : null;
   const pomodoroTitle = pomodoroRun && pomodoroPhase ? `${pomodoroPhase === "focus" ? "● " : "○ "}${formatClock(remainingMs(pomodoroRun, pomodoro.now))} · ` : "";
   const pomodoroMusic = usePomodoroMusic({
@@ -417,11 +499,12 @@ function App() {
   const focusMusicPlaying = pomodoro.prefs.musicOn && Boolean(pomodoroRun && isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks));
   useEffect(() => { villageAudio.setFocusMusic(focusMusicPlaying); }, [focusMusicPlaying]);
   usePomodoroSpotify({
-    enabled: pomodoro.prefs.musicOn,
+    enabled: pomodoro.prefs.musicOn && spotify.enabled,
     source: pomodoro.prefs.musicSource,
     playing: Boolean(pomodoroRun && isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks)),
     volume: pomodoro.prefs.musicVolume,
     context: pomodoro.prefs.spotifyContext,
+    sessionId: pomodoroRun?.id ?? null,
     spotify,
   });
   const selectedAgent = agents.find((agent) => agent.id === selectedId);
@@ -472,11 +555,12 @@ function App() {
     let tick = 0;
     const timer = window.setInterval(() => {
       const step = DEMO_STEPS[tick % DEMO_STEPS.length];
+      const sequence = tick;
       tick += 1;
       const agent = DEMO_AGENTS[step.agent];
       const at = Date.now();
       const event: ChronicleEntry = {
-        id: `demo-${at}`,
+        id: `demo-${sequence}`,
         at: new Date(at).toISOString(),
         sessionId: agent.sessionId,
         agentName: agent.name,
@@ -491,17 +575,17 @@ function App() {
         const spent = step.state === "working" || step.state === "thinking";
         const tokens = item.tokens ?? { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
         const grown = spent ? {
-          input: tokens.input + 1800 + Math.floor(Math.random() * 2600),
-          output: tokens.output + 240 + Math.floor(Math.random() * 520),
+          input: tokens.input + 3000,
+          output: tokens.output + 400,
           reasoning: tokens.reasoning + (step.state === "thinking" ? 900 : 120),
-          cacheRead: tokens.cacheRead + 5200 + Math.floor(Math.random() * 6000),
+          cacheRead: tokens.cacheRead + 8000,
           cacheWrite: tokens.cacheWrite + 400,
         } : tokens;
-        const reported = (item.reportedCostUsd ?? 0) + (spent ? 0.004 + Math.random() * 0.012 : 0);
+        const reported = (item.reportedCostUsd ?? 0) + (spent ? 0.01 : 0);
         return {
           ...item, state: step.state, activity: step.activity, toolName: step.tool, tokens: grown,
           inputTokens: grown.input, outputTokens: grown.output,
-          reportedCostUsd: reported, estimatedCostUsd: reported * (1.02 + Math.random() * 0.08),
+          reportedCostUsd: reported, estimatedCostUsd: reported * 1.05,
           lastOutcome: spent ? "success" as const : item.lastOutcome, lastOutcomeAt: spent ? at : item.lastOutcomeAt,
         };
       }));
@@ -510,11 +594,13 @@ function App() {
       setDemoChronicle((current) => [event, ...current].slice(0, 250));
     }, 4800);
     return () => window.clearInterval(timer);
-  }, [modeIsDemo, selectedVillage.demo, universalMode]);
+  }, [demoResetVersion, modeIsDemo, selectedVillage.demo, universalMode]);
 
   useEffect(() => {
-    if (!canvasRef.current || !labelsRef.current) return;
-    const scene = mountVillageScene(canvasRef.current, labelsRef.current, {
+    if (!sceneEnabled || !canvasRef.current || !labelsRef.current) return;
+    let scene: SceneHandle;
+    try {
+      scene = mountVillageScene(canvasRef.current, labelsRef.current, {
       onSelect: (id) => {
         if (id === "quest-board") {
           if (selectedVillageRef.current.demo) setError("Add or select a live repository to open its Quest Board.");
@@ -541,9 +627,24 @@ function App() {
         if (active) villageAudio.play("attack");
       },
       onStarGirlClick: () => setShowPrs(true),
+      onHeraldClick: () => setShowHerald(true),
+      onTimekeeperClick: () => setShowChronos(true),
+      onTimekeeperSay: (text) => {
+        if (!pomodoroRunRef.current) return false;
+        const id = chronosBubbleId.current + 1;
+        chronosBubbleId.current = id;
+        setChronosBubble({ id, text });
+        if (chronosBubbleTimer.current !== null) window.clearTimeout(chronosBubbleTimer.current);
+        chronosBubbleTimer.current = window.setTimeout(() => {
+          setChronosBubble((current) => current?.id === id ? null : current);
+          chronosBubbleTimer.current = null;
+        }, 6500);
+        return true;
+      },
       onLyreClick: () => setShowSpotify(true),
       onPriestessClick: () => setShowAlbum((open) => !open),
       onCinematicInterrupt: () => exitCinematicRef.current(),
+      onFirstPersonLost: () => { setSelectedId(null); setMode("overview"); },
       onGraveClick: (record) => setGrave(record),
       onPhaseChange: (next) => setPhase(next),
       onRainChange: (on) => {
@@ -566,7 +667,12 @@ function App() {
       onProgress: (fraction) => setProgress(fraction),
       onReady: () => setSceneReady(true),
       onSceneEvent: (kind) => { if (!selectedVillageRef.current.demo) reportSceneEvent(kind, selectedVillageRef.current.id); },
-    });
+      });
+      setSceneFailed(false);
+    } catch {
+      setSceneFailed(true);
+      return;
+    }
     sceneRef.current = scene;
     if (import.meta.env.DEV) (window as unknown as { __gitkeep?: SceneHandle }).__gitkeep = scene;
     const observer = new ResizeObserver(() => scene.resize());
@@ -577,11 +683,11 @@ function App() {
       scene.dispose();
       sceneRef.current = null;
     };
-  }, []);
+  }, [sceneEnabled]);
 
   useEffect(() => {
     sceneRef.current?.update(agents, selectedId, mode, underAttack);
-  }, [agents, selectedId, mode, underAttack]);
+  }, [agents, selectedId, mode, underAttack, sceneReady]);
   useEffect(() => {
     sceneRef.current?.setPeaceful(peaceful);
     window.localStorage.setItem("gitkeep-peaceful", peaceful ? "on" : "off");
@@ -589,8 +695,8 @@ function App() {
   useEffect(() => {
     sceneRef.current?.setPlaybackSpeed(playbackSpeed);
     window.localStorage.setItem(SPEED_KEY, String(playbackSpeed));
-  }, [playbackSpeed]);
-  useEffect(() => { sceneRef.current?.setQuality(quality.profile, quality.power); }, [quality.profile, quality.power]);
+  }, [playbackSpeed, sceneReady]);
+  useEffect(() => { sceneRef.current?.setQuality(quality.profile, quality.power); }, [quality.profile, quality.power, sceneReady]);
   const lyrics = useLyrics(spotify.playback?.item ?? null, spotify.playing);
   useEffect(() => {
     const track = spotify.playback?.item;
@@ -598,7 +704,6 @@ function App() {
       uri: track.uri, playing: spotify.playing, positionMs: spotify.playback?.progress_ms ?? 0, stamp: spotify.playbackAt, lines: lyrics.lines,
     } : null);
   }, [spotify.playback, spotify.playbackAt, spotify.playing, lyrics.lines, sceneReady]);
-  useEffect(() => { sceneRef.current?.setPomodoro(sceneState(pomodoro.run, Date.now())); }, [pomodoro.run, sceneReady]);
   useEffect(() => { window.localStorage.setItem(VILLAGE_MUSIC_KEY, villageMusicOn ? "on" : "off"); }, [villageMusicOn]);
   useEffect(() => { void villageAudio.setMusicEnabled(villageMusicOn && !spotify.playing); }, [villageMusicOn, spotify.playing]);
   const realmLevel = stats?.realms[selectedVillage.id]?.level ?? 1;
@@ -642,8 +747,9 @@ function App() {
     return () => window.clearInterval(id);
   }, [sceneReady]);
   useEffect(() => {
-    document.title = `${pomodoroTitle}${globalAttention.length > 0 ? "(!) " : ""}Gitkeep — ${selectedVillage.name}`;
-  }, [globalAttention.length, selectedVillage.name, pomodoroTitle]);
+    const agentTitle = `${agentCountLabel(party.length)} · `;
+    document.title = `${pomodoroTitle}${agentTitle}${globalAttention.length > 0 ? "(!) " : ""}Gitkeep — ${selectedVillage.name}`;
+  }, [globalAttention.length, party.length, selectedVillage.name, pomodoroTitle]);
 
   useEffect(() => {
     const latest = chronicle[0];
@@ -681,7 +787,7 @@ function App() {
   const togglePanel = useCallback((key: keyof PanelState) => setPanels((current) => ({ ...current, [key]: !current[key] })), []);
 
   const enterCinematic = useCallback(() => {
-    if (cinematicRef.current) return;
+    if (cinematicRef.current || !sceneReady) return;
     cinematicRef.current = true;
     hudWasHidden.current = panels.hidden;
     setCinematic(true);
@@ -689,7 +795,7 @@ function App() {
     setMode("overview");
     setPanels((current) => ({ ...current, hidden: true }));
     sceneRef.current?.setCinematic(true);
-  }, [panels.hidden]);
+  }, [panels.hidden, sceneReady]);
   const exitCinematic = useCallback(() => {
     if (!cinematicRef.current) return;
     cinematicRef.current = false;
@@ -704,11 +810,15 @@ function App() {
   const startSession = useCallback((options: StartOptions) => {
     pomodoro.start(options);
     setShowPomodoro(false);
-    if (pomodoro.prefs.cinematicOnStart) {
+    if (pomodoro.prefs.cinematicOnStart && sceneReady) {
       cinematicByPomodoro.current = true;
       enterCinematic();
     }
-  }, [pomodoro, enterCinematic]);
+  }, [pomodoro, enterCinematic, sceneReady]);
+  const openPomodoro = useCallback((tab: PomodoroTabId = "timer") => {
+    setPomodoroInitialTab(tab);
+    setShowPomodoro(true);
+  }, []);
   quickStartRef.current = () => {
     if (pomodoro.run && !pomodoro.run.finished) {
       if (isRunning(pomodoro.run)) pomodoro.pause();
@@ -725,7 +835,7 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [pomodoroRun, exitCinematic]);
   useEffect(() => { if (!pomodoroRun) setFloatOpen(false); }, [pomodoroRun]);
-  const getClockAnchor = useCallback(() => sceneRef.current?.pomodoroScreen() ?? null, []);
+  const getClockAnchor = useCallback(() => sceneRef.current?.pomodoroScreen() ?? (!sceneEnabled || sceneFailed ? { x: window.innerWidth / 2, y: window.innerHeight - 24, visible: false } : null), [sceneEnabled, sceneFailed]);
   const getPriestessAnchor = useCallback(() => sceneRef.current?.priestessScreen() ?? null, []);
 
   const toggleAudioRef = useRef<() => Promise<void>>(async () => {});
@@ -736,16 +846,31 @@ function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        if (showCommands || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        event.preventDefault();
+        setShowCommands(true);
+        return;
+      }
+      if (showCommands || showToday) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || showSetup) return;
       if (event.key === "h" || event.key === "H") togglePanel("hidden");
-      else if (event.key === "Escape") { exitCinematic(); setShowPrs(false); setSelectedId(null); setShowEncounters(false); setShowBallad(false); setMode("overview"); }
+      else if (event.key === "Escape") { exitCinematic(); setShowPrs(false); setShowHerald(false); setChronicleSelection(null); setSelectedId(null); setShowEncounters(false); setShowBallad(false); setMode("overview"); }
       else if (event.key === "o" || event.key === "O") setMode("overview");
+      else if (event.key === "g" || event.key === "G") { if (selectedId) setMode((current) => current === "firstPerson" ? "follow" : "firstPerson"); }
       else if (event.key === "c" || event.key === "C") centerView();
       else if (event.key === "n" || event.key === "N") toggleDayNight();
       else if (event.key === "P" && event.shiftKey) quickStartRef.current();
-      else if (event.key === "p") setShowPomodoro((open) => !open);
+      else if ((event.key === "[" || event.key === "]") && pomodoro.prefs.musicSource === "link") {
+        const direction = event.key === "]" ? 1 : -1;
+        pomodoro.setPrefs((current) => ({ ...current, musicPreset: cycleMusicPreset(current.musicPreset, direction) }));
+      }
+      else if (event.key === "p") {
+        if (showPomodoro) setShowPomodoro(false);
+        else openPomodoro();
+      }
       else if (event.key === "v" || event.key === "V") toggleCinematic();
       else if (event.key === "x" || event.key === "X") toggleChristmas();
       else if (event.key === "r" || event.key === "R") cycleWeather();
@@ -758,7 +883,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [party, selectedId, showSetup, togglePanel, toggleDayNight, toggleChristmas, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
+  }, [party, selectedId, showSetup, showCommands, showToday, showPomodoro, pomodoro.prefs.musicSource, pomodoro.setPrefs, openPomodoro, togglePanel, toggleDayNight, toggleChristmas, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
 
   const connectOpenCode = async () => {
     const response = await fetch(`${API}/opencode/start`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}" });
@@ -839,10 +964,11 @@ function App() {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Could not add repository");
-      if (typeof body.id === "string") setActiveVillageId(body.id);
+      if (typeof body.id === "string" && !modeIsDemo) setActiveVillageId(body.id);
       setRepoPath("");
       setShowSetup(false);
       await loadSnapshot();
+      if (modeIsDemo) setError("Repository added. Select it from the realm menu to switch to live mode.");
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : "Could not add repository");
     }
@@ -903,9 +1029,28 @@ function App() {
     );
   };
 
+  const commands: Command[] = [
+    { id: "today", label: "Today", description: "Priorities, agents, work and calendar", keywords: "dashboard overview", run: () => setShowToday(true) },
+    { id: "work", label: "Work board", description: "Connected work items and signals", keywords: "tickets tasks", run: () => setShowWorkBoard(true) },
+    ...(!selectedVillage.demo ? [
+      { id: "quests", label: "Quest Board", description: "Browse issues and dispatch quests", keywords: "tasks github", run: () => setShowQuestBoard(true) },
+      { id: "git", label: "Git history", description: "Browse this repository's commits", keywords: "tree", run: () => setShowGitTree(true) },
+    ] : []),
+    { id: "prs", label: "Pull requests", description: "Reviews, merges and deployments", keywords: "github pr", run: () => setShowPrs(true) },
+    { id: "pomodoro", label: "Pomodoro", description: "Focus timer and sessions", keywords: "break", run: () => openPomodoro() },
+    { id: "history", label: "Focus history", description: "Review past Pomodoro sessions", run: () => openPomodoro("history") },
+    { id: "spotify", label: "Spotify", description: "Music and playback controls", keywords: "audio", run: () => setShowSpotify(true) },
+    { id: "herald", label: "Herald", description: "Mail and calendar notices", keywords: "inbox", run: () => setShowHerald(true) },
+    { id: "trophies", label: "Trophies", description: "Achievements and village progress", run: () => setShowTrophies(true) },
+    { id: "settings", label: "Settings", description: "Preferences and diagnostics", run: () => { setSettingsTab("general"); setShowSetup(true); } },
+    { id: "integrations", label: "Integration settings", description: "Manage connected services and agents", run: () => { setSettingsTab("integrations"); setShowSetup(true); } },
+    { id: "center", label: "Center village", description: "Return the camera to the village", run: centerView },
+    ...(sceneReady ? [{ id: "cinematic", label: "Toggle cinematic view", description: "Show or hide the interface", keywords: "focus camera", run: toggleCinematic }] : []),
+  ];
+
   return (
-    <main className={`stage ${hidden ? "hud-hidden" : ""} ${worldThreat ? "threat" : ""}`}>
-      <canvas ref={canvasRef} className="village-canvas" aria-label="Interactive 3D village" />
+    <main className={`stage ${!sceneEnabled || sceneFailed ? "list-only" : ""} ${hidden ? "hud-hidden" : ""} ${worldThreat ? "threat" : ""} ${mode === "firstPerson" ? "first-person" : ""}`}>
+      <canvas ref={canvasRef} className="village-canvas" aria-label="Interactive 3D village" hidden={!sceneEnabled || sceneFailed} />
       <div ref={labelsRef} className="scene-labels" aria-hidden="true" />
       <div className="scene-vignette" />
       {worldThreat && <div className="threat-banner"><Swords size={14} />{THREAT_BANNER[worldThreat]}<span>{raining ? "Dryads and mages are responding" : "Guards are responding"}</span></div>}
@@ -916,7 +1061,7 @@ function App() {
           <div className="realm-block">
             <span className="micro-label">REALM</span>
             <div className="realm-pick">
-              <select className="realm-select" aria-label="Select village" value={selectedVillage.id} onChange={(event) => { setActiveVillageId(event.target.value); setSelectedId(null); }}>
+              <select className="realm-select" aria-label="Select village" value={selectedVillage.id} onChange={(event) => void selectVillage(event.target.value)}>
                 <option value={DEMO_VILLAGE.id}>{DEMO_VILLAGE.name}</option>
                 {villages.filter((village) => !village.demo).map((village) => <option value={village.id} key={village.id}>{village.name}</option>)}
               </select>
@@ -935,14 +1080,16 @@ function App() {
             setMode("follow");
           }}><AlertTriangle size={13} />{globalAttention.length} permission {globalAttention.length === 1 ? "request" : "requests"}</button>}
           <span className={`connection-pill ${isDemoVillage ? "demo-pill" : snapshot?.setup.opencode === "connected" ? "live-pill" : "offline-pill"}`}><span className="live-dot" />{isDemoVillage ? "DEMO" : snapshot?.setup.opencode === "connected" ? "LIVE" : "OFFLINE"}</span>
+          <button className="subtle-button" onClick={() => setShowToday(true)} title="Today's overview"><ListChecks size={14} /><span>Today</span></button>
           {!selectedVillage.demo && <>
             <button className="subtle-button quest-launch" onClick={() => setShowQuestBoard(true)} title="Quest Board"><BookOpen size={14} /><span>Quests</span></button>
           </>}
           <button className={`subtle-button work-launch ${workCount || workHasIssues ? "has-work" : ""}`} onClick={() => setShowWorkBoard(true)} title={workHasIssues ? "Work connection needs attention" : workCount ? `${workCount} awaiting you from connected services` : "Work board: tickets and signals from connected services"}><ClipboardList size={14} /><span>Work</span>{workCount > 0 && <span className="level-chip">{workCount}</span>}{workHasIssues && <AlertTriangle size={14} aria-label="Work connection needs attention" />}</button>
           <button className="subtle-button trophy-launch" onClick={() => setShowTrophies(true)} title={`Trophies and realm level (level ${realmLevel})`}><TrophyIcon size={14} /><span>Trophies</span><span className="level-chip">Lv {realmLevel}</span></button>
           <span className="top-divider" />
+          <button className="icon-button" aria-label="Open commands" title="Commands (⌘K / Ctrl+K)" onClick={() => setShowCommands(true)}><Search size={16} /></button>
           <button className="icon-button" aria-label="Toggle theme" title="Toggle theme" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
-          <button className="icon-button" aria-label="Settings" title="Settings and diagnostics" onClick={() => setShowSetup(true)}><Settings2 size={16} /></button>
+          <button className="icon-button" aria-label="Settings" title="Settings and diagnostics" onClick={() => { setSettingsTab("general"); setShowSetup(true); }}><Settings2 size={16} /></button>
           <button className="icon-button" aria-label="Refresh" title="Refresh" onClick={() => void loadSnapshot()}><RefreshCw size={15} /></button>
           <button className="icon-button focus-toggle" aria-label="Hide interface" title="Hide interface (H)" onClick={() => togglePanel("hidden")}><EyeOff size={16} /></button>
         </div>
@@ -951,7 +1098,7 @@ function App() {
       <button className="reveal-button" onClick={() => togglePanel("hidden")} title="Show interface (H)" aria-label="Show interface"><Eye size={16} /><span>Show interface</span></button>
 
       <div className="hud-left-stack">
-        <PomodoroLauncher run={pomodoroRun} now={pomodoro.now} musicOn={pomodoro.prefs.musicOn} onOpen={() => setShowPomodoro(true)} onToggleMusic={() => pomodoro.setPrefs({ musicOn: !pomodoro.prefs.musicOn })} />
+        <PomodoroLauncher run={pomodoroRun} now={pomodoro.now} musicOn={pomodoro.prefs.musicOn} onOpen={() => openPomodoro()} onToggleMusic={() => pomodoro.setPrefs({ musicOn: !pomodoro.prefs.musicOn })} />
         <HudPanel title="Agents" eyebrow="THE PARTY" side="left" icon={<Users size={15} />} badge={party.length} collapsed={!panels.agents} onToggle={() => togglePanel("agents")}>
           {party.length ? <div className="agent-list">{roots.map((agent) => renderAgentRow(agent))}</div> : (
             <div className="empty-state"><Users size={20} /><strong>No agents yet</strong><span>{universalMode ? "Start a session in an enabled harness and an agent will walk out of the guildhall." : "Start an OpenCode session in this repository and an agent will walk out of the guildhall."}</span></div>
@@ -1018,10 +1165,7 @@ function App() {
             {filteredChronicle.length ? filteredChronicle.map((entry, index) => {
               const Icon = ACTIVITY_ICONS[entry.activity ?? (entry.state === "attention" ? "permission" : "working")];
               return (
-                <button className="event-row" key={entry.id} onClick={() => {
-                  const target = agents.find((agent) => agent.sessionId === entry.sessionId || agent.name === entry.agentName);
-                  if (target) follow(target);
-                }}>
+                 <button className="event-row" key={entry.id} onClick={() => setChronicleSelection(entry)}>
                   <div className="event-rail"><span className={`event-dot event-${entry.state}`}><Icon size={10} /></span>{index < filteredChronicle.length - 1 && <i />}</div>
                   <div className="event-copy"><div className="event-meta"><strong>{entry.agentName}</strong><span>{formatTime(entry.at)}</span></div><p>{describeEntry(entry)}</p><div className="event-tags"><span className="event-badge">{stateLabel(entry.state)}</span>{universalMode && <span className="event-badge">{realmName(villages, entry.villageId)}</span>}{entry.toolName && <span className="tool-chip">{entry.toolName}</span>}</div></div>
                 </button>
@@ -1032,14 +1176,14 @@ function App() {
       </div>
 
       <div className="hud-bottom">
-        <div className="scene-hint"><span className="hint">Drag to orbit</span><span className="hint">Scroll to zoom</span><span className="hint"><kbd>C</kbd>Center</span><span className="hint"><kbd>M</kbd>Mute</span><span className="hint"><kbd>F</kbd>Fullscreen</span><span className="hint"><kbd>H</kbd>Hide UI</span><span className="hint"><kbd>R</kbd>Weather</span><span className="hint"><kbd>P</kbd>Pomodoro</span><span className="hint"><kbd>⇧P</kbd>Quick start</span><span className="hint"><kbd>V</kbd>Cinematic</span><span className="hint"><kbd>1–9</kbd>Follow agent</span></div>
+        <div className="scene-hint">{mode === "firstPerson" ? <span className="hint">Drag to look</span> : <><span className="hint">Drag to orbit</span><span className="hint">Scroll to zoom</span></>}<span className="hint"><kbd>C</kbd>Center</span><span className="hint"><kbd>M</kbd>Mute</span><span className="hint"><kbd>F</kbd>Fullscreen</span><span className="hint"><kbd>H</kbd>Hide UI</span><span className="hint"><kbd>R</kbd>Weather</span><span className="hint"><kbd>P</kbd>Pomodoro</span><span className="hint"><kbd>⇧P</kbd>Quick start</span><span className="hint"><kbd>V</kbd>Cinematic</span><span className="hint"><kbd>G</kbd>First person</span><span className="hint"><kbd>1–9</kbd>Follow agent</span></div>
         <HudPanel title="Village" eyebrow={isDemoVillage ? "SIMULATED" : "SYNCED"} side="bottom" icon={<ActivityIcon size={15} />} badge={villageState} center={<>
           {clock && <span className={`clock-pill ${clock.phase}`} title="In-game time" aria-label={`In-game time ${clock.label}`}>{clock.phase === "night" ? <MoonStar size={13} /> : <SunMedium size={13} />}<span className="clock-time">{clock.label}</span></span>}
           <button className={`subtle-button toggle-button ${phase === "night" ? "on" : ""}`} onClick={toggleDayNight} aria-pressed={phase === "night"} title={phase === "night" ? "Night: switch to day (N)" : "Day: switch to night (N)"}>{phase === "night" ? <MoonStar size={14} /> : <SunMedium size={14} />}<span>{phase === "night" ? "Night" : "Day"}</span></button>
           <button className={`subtle-button toggle-button ${christmas ? "on" : ""}`} onClick={toggleChristmas} aria-pressed={christmas} title={christmas ? "Christmas on: click to melt the snow (X)" : "Make the village snowy for Christmas (X)"}><Snowflake size={14} /><span>Christmas</span></button>
           <button className={`subtle-button toggle-button ${weather !== "clear" ? "on" : ""}`} onClick={cycleWeather} aria-pressed={weather !== "clear"} title={`Weather: ${WEATHER_LABEL[weather]}${raining ? " (raining)" : ""}. Click to change (R)`}><CloudRain size={14} /><span>{WEATHER_LABEL[weather]}</span></button>
           <span className="top-divider" />
-          <button className={`icon-button ${cinematic ? "on" : ""}`} aria-label="Cinematic view" aria-pressed={cinematic} title="Cinematic view: hides the interface and drifts the camera (V)" onClick={toggleCinematic}><Film size={16} /></button>
+          <button className={`icon-button ${cinematic ? "on" : ""}`} aria-label="Cinematic view" aria-pressed={cinematic} disabled={!sceneReady} title={sceneReady ? "Cinematic view: hides the interface and drifts the camera (V)" : "Cinematic view needs the 3D village"} onClick={toggleCinematic}><Film size={16} /></button>
           <button className="icon-button" aria-label="Center view" title="Center view (C)" onClick={centerView}><LocateFixed size={16} /></button>
           <button className={`icon-button ${soundEnabled ? "sound-on" : ""}`} aria-label={soundEnabled ? "Mute village audio" : "Enable village audio"} title={soundEnabled ? "Mute (M)" : "Enable sound (M)"} onClick={() => void toggleAudio()}>{soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
           <button className={`icon-button ${villageMusicOn ? "" : "music-off"}`} aria-label={villageMusicOn ? "Turn village music off" : "Turn village music on"} aria-pressed={villageMusicOn} title={villageMusicOn ? "Village music on (effects stay on)" : "Village music off (effects stay on)"} onClick={() => setVillageMusicOn((on) => !on)}><Music2 size={16} /></button>
@@ -1055,6 +1199,7 @@ function App() {
               <div className="camera-toggle">
                 <button className={mode === "overview" ? "selected" : ""} onClick={() => setMode("overview")}><Map size={13} /> Overview</button>
                 <button className={mode === "follow" ? "selected" : ""} disabled={!selectedAgent} onClick={() => setMode("follow")}><MousePointer2 size={13} /> Follow</button>
+                <button className={mode === "firstPerson" ? "selected" : ""} disabled={!selectedId} title="First-person camera from the selected character's perspective (G)" onClick={() => setMode((current) => current === "firstPerson" ? "follow" : "firstPerson")}><Eye size={13} /> First person</button>
               </div>
               <div className="control-row">
                 <label className="speed-control"><Radio size={12} /><select value={playbackSpeed} onChange={(event) => setPlaybackSpeed(Number(event.target.value))} aria-label="Playback speed"><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
@@ -1084,15 +1229,19 @@ function App() {
 
       {pomodoroRun && (
         <PomodoroFloat run={pomodoroRun} now={pomodoro.now} pomodoro={pomodoro} open={floatOpen} onToggle={() => setFloatOpen((open) => !open)} getAnchor={getClockAnchor}
-          cinematic={cinematic} onToggleCinematic={toggleCinematic} onOpenPanel={() => setShowPomodoro(true)}
+          cinematic={cinematic} cinematicAvailable={sceneReady} onToggleCinematic={toggleCinematic} onOpenPanel={() => openPomodoro()}
           nowPlaying={pomodoroMusic.library?.tracks.find((track) => track.id === pomodoroMusic.current)?.name} onNextTrack={pomodoroMusic.next}
           musicPlaying={Boolean(isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks))}
-          spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} />
+          spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} bubble={chronosBubble} />
       )}
 
-      {showSetup && <SettingsWindow onClose={() => setShowSetup(false)} sections={{
+      {showSetup && <SettingsWindow initialTab={settingsTab} onClose={() => setShowSetup(false)} sections={{
         general: <>
           <h3>General</h3><p className="settings-intro">The essentials for your local Gitkeep experience.</p>
+          <div className="settings-section"><h4>Demo workspace</h4>
+            <p className="settings-note">Demo mode uses fictional data and pauses connected accounts. Credentials and preferences can still be configured in Settings.</p>
+            <button className="secondary-wide" onClick={() => void resetDemo()}>{modeIsDemo ? "Reset demo workspace" : "Switch to demo and reset"}</button>
+          </div>
           <div className="settings-section"><h4>Appearance &amp; alerts</h4>
             <label className="settings-row"><span><strong>Interface theme</strong><small>Choose the look of your panels and windows.</small></span><select value={theme} onChange={(event) => setTheme(event.target.value as "dark" | "light")}><option value="dark">Dark</option><option value="light">Light</option></select></label>
             <label className="settings-row"><span><strong>Native permission alerts</strong><small>Show a minimal macOS notification while Gitkeep is running. Requires OpenCode.</small></span><input type="checkbox" checked={Boolean(snapshot?.setup.notificationsEnabled)} disabled={snapshot?.setup.opencode !== "connected"} onChange={async (event) => {
@@ -1112,11 +1261,24 @@ function App() {
         village: <>
           <h3>Village</h3><p className="settings-intro">Set the mood, performance, and inhabitants of your world.</p>
           <div className="settings-section"><h4>World</h4>
+            <label className="settings-row"><span><strong>3D village</strong><small>Turn off the scene to use the work panels without 3D rendering. Reload the scene by turning it back on.</small></span><input type="checkbox" checked={sceneEnabled} onChange={(event) => {
+              const enabled = event.target.checked;
+              window.localStorage.setItem("gitkeep-scene-enabled", enabled ? "on" : "off");
+              if (!enabled) {
+                exitCinematic();
+                setWorldThreat(null);
+                setRaining(false);
+                setClock(null);
+              }
+              setSceneReady(false);
+              setSceneFailed(false);
+              setSceneEnabled(enabled);
+            }} /></label>
             <label className="settings-row"><span><strong>Peaceful mode</strong><small>Prevent attacks from bears, dragons, wolves and raiders. Current attacks end immediately; friendly wildlife still visits.</small></span><input type="checkbox" checked={peaceful} onChange={(event) => setPeaceful(event.target.checked)} /></label>
             <label className="settings-row"><span><strong>Weather</strong><small>Christmas snow and rain cannot be enabled together.</small></span><select value={weather} onChange={(event) => { const next = event.target.value as WeatherMode; setWeather(next); if (next !== "clear") setChristmas(false); }}>{WEATHER_ORDER.map((mode) => <option key={mode} value={mode}>{WEATHER_LABEL[mode]}</option>)}</select></label>
             <label className="settings-row"><span><strong>Christmas in the village</strong><small>Cover the village in snow and welcome festive visitors.</small></span><input type="checkbox" checked={christmas} onChange={toggleChristmas} /></label>
             <label className="settings-row"><span><strong>Village performance</strong><small>{quality.profile === "auto" ? `Power: ${quality.power === "plugged-in" ? "plugged in" : quality.power === "battery" ? "battery" : "unknown · using Balanced"}` : "Manual profile · saved on this device"}</small></span><select value={quality.profile} onChange={(event) => quality.setProfile(event.target.value as QualityProfile)}>{(Object.keys(QUALITY_LABELS) as QualityProfile[]).map((profile) => <option key={profile} value={profile}>{QUALITY_LABELS[profile]}</option>)}</select></label>
-          </div><div className="settings-section"><h4>Characters</h4><UnitSettings /></div>
+          </div><div className="settings-section"><h4>Characters</h4><UnitSettings previews={sceneEnabled && !sceneFailed} /></div>
         </>,
         pomodoro: <PomodoroSettings prefs={pomodoro.prefs} setPrefs={pomodoro.setPrefs} />,
         audio: <><h3>Audio</h3><p className="settings-intro">A soundtrack for the village and your focus sessions.</p>
@@ -1126,7 +1288,9 @@ function App() {
           <div className="settings-section"><h4>Music sources</h4><AudioTab prefs={pomodoro.prefs} setPrefs={pomodoro.setPrefs} villageMusicOn={villageMusicOn} soundEnabled={soundEnabled} onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} library={pomodoroMusic.library} current={pomodoroMusic.current} error={pomodoroMusic.error} onReload={pomodoroMusic.reload} onNext={pomodoroMusic.next} spotify={spotify} onOpenSpotify={() => { setShowSetup(false); setShowSpotify(true); }} runActive={Boolean(pomodoro.run && !pomodoro.run.finished)} /></div>
         </>,
         integrations: <><h3>Integrations</h3><p className="settings-intro">Connect your tools to bring agents, music, and work into the village.</p>
+          <div className="settings-section"><h4>Mail &amp; calendar</h4><IntegrationSettings controller={integrations} /></div>
           <div className="settings-section"><h4>Coding agents &amp; the bard</h4><div className="diagnostic-list"><HarnessSettings harnesses={snapshot?.harnesses} onChange={() => void loadSnapshot()} /><OllamaSettings selected={balladModel} onSelect={(model) => { setBalladModel(model || undefined); void fetch(`${API}/ballad-settings`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: JSON.stringify({ model }) }); }} /></div></div>
+          <div className="settings-section"><h4>Quest defaults</h4><QuestDefaultsSettings /></div>
           <div className="settings-section"><h4>Work connectors</h4>
             {!signals.liveBoard ? <p className="settings-note">Loading connections…</p> : <>{signals.liveBoard.problems.map((problem) => <p className="settings-note" role="alert" key={problem}>{problem}</p>)}{signals.liveBoard.connectors.length ? <ul className="pr-list">{signals.liveBoard.connectors.map((connector) => <Connector key={connector.id} connector={connector} onToggle={signals.setLiveConnector} onProjects={signals.setLiveProjects} />)}</ul> : <p className="settings-note">No work connectors configured yet.</p>}</>}
             <ConnectorGuide />
@@ -1138,23 +1302,36 @@ function App() {
       {showAlbum && <AlbumPreview playback={spotify.playback} getAnchor={getPriestessAnchor} onClose={() => setShowAlbum(false)} onOpenSpotify={() => setShowSpotify(true)} />}
       {showSpotify && <SpotifyPanel spotify={spotify} onClose={() => setShowSpotify(false)} />}
       {showBallad && <BalladPanel village={selectedVillage} onClose={() => setShowBallad(false)} />}
-      {showPrs && <PrPanel dashboard={prs.dashboard} demo={isDemoVillage} onClose={() => setShowPrs(false)} onRefresh={prs.refresh} />}
+      {showPrs && <PrPanel dashboard={prs.dashboard} demo={isDemoVillage} resetVersion={demoResetVersion} onClose={() => setShowPrs(false)} onRefresh={prs.refresh} />}
+      {showHerald && <HeraldPanel notices={integrations.notices} demo={isDemoVillage} onClose={() => setShowHerald(false)} onRefresh={integrations.refreshAll} />}
+      {chronicleSelection && <ChronicleDetail entry={chronicleSelection} realmName={realmName(villages, chronicleSelection.villageId)} onClose={() => setChronicleSelection(null)}
+        onFollow={agents.some((agent) => agent.sessionId === chronicleSelection.sessionId || agent.name === chronicleSelection.agentName) ? () => {
+          const target = agents.find((agent) => agent.sessionId === chronicleSelection.sessionId || agent.name === chronicleSelection.agentName);
+          if (target) follow(target);
+          setChronicleSelection(null);
+        } : undefined} />}
       {showGitTree && !selectedVillage.demo && <GitTreePanel village={selectedVillage} onClose={() => setShowGitTree(false)} />}
       {showWorkBoard && <WorkBoard board={signals.board} demo={isDemoVillage} onClose={() => setShowWorkBoard(false)} onRefresh={signals.refresh} onMarkSeen={signals.markSeen} onToggle={signals.setEnabled} onProjects={signals.setProjects} />}
-      {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
+      {showQuestBoard && !selectedVillage.demo && <QuestBoard village={selectedVillage} agents={party.filter((agent) => agent.villageId === selectedVillage.id || (!agent.villageId && agent.location === selectedVillage.path))} onClose={() => setShowQuestBoard(false)} onDispatch={() => void loadSnapshot()} playQuestSound={() => villageAudio.play("quest")} />}
+      {showChronos && <ChronosChat sessions={pomodoro.sessions} loaded={pomodoro.loaded} onClose={() => setShowChronos(false)}
+        onOpenHistory={() => { setShowChronos(false); openPomodoro("history"); }}
+        onOpenReports={() => { setShowChronos(false); openPomodoro("reports"); }} />}
       {showPomodoro && <PomodoroPanel pomodoro={pomodoro} realmName={selectedVillage.name} villageMusicOn={villageMusicOn} soundEnabled={soundEnabled}
-        onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} music={pomodoroMusic} spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} onClose={() => setShowPomodoro(false)} onStart={startSession} />}
+        onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} music={pomodoroMusic} spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} onClose={() => setShowPomodoro(false)} onStart={startSession} initialTab={pomodoroInitialTab} />}
       {grave && <GravePanel record={grave} chronicle={snapshot?.chronicle ?? demoChronicle} onClose={() => setGrave(null)} />}
       {showTrophies && <TrophyPanel stats={stats} realmId={selectedVillage.id} realmName={selectedVillage.name} onClose={() => setShowTrophies(false)} />}
+      {showToday && <TodayPanel key={selectedVillage.id} realmId={selectedVillage.id} realmName={selectedVillage.name} demo={isDemoVillage} agents={party} dashboard={prs.dashboard} board={signals.board} notices={integrations.notices}
+        onClose={() => setShowToday(false)} onWork={() => setShowWorkBoard(true)} onPullRequests={() => setShowPrs(true)} onCalendar={() => setShowHerald(true)}
+        onFocus={() => openPomodoro()} onAgent={follow} />}
+      {showCommands && <CommandPalette commands={commands} onClose={() => setShowCommands(false)} />}
       <CelebrationToasts items={celebrations} onDismiss={(id) => setCelebrations((current) => current.filter((entry) => entry.id !== id))} />
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
-      {(!sceneReady || loading) && (
-        <div className="loading-veil" role="status" aria-live="polite">
-          <div className="loading-sigil"><Sparkles size={20} /></div>
-          <span>Raising the village…</span>
-          <div className="loading-bar" aria-hidden="true"><i style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+      {(loading || (sceneEnabled && !sceneReady && !sceneFailed)) && (
+        <div className="scene-loading" role="status" aria-live="polite">
+          <span>{loading ? "Connecting…" : `Raising the village… ${Math.round(progress * 100)}%`}</span>
         </div>
       )}
+      {sceneEnabled && sceneFailed && <div className="scene-loading" role="status">The 3D village could not start. Work panels remain available; disable 3D in Settings.</div>}
     </main>
   );
 }

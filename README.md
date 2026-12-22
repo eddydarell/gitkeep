@@ -4,23 +4,37 @@ A local-first medieval village for observing OpenCode agents, browsing GitHub Is
 
 ## Run locally
 
-Requirements: Node.js 20+ and Git. OpenCode and GitHub CLI are optional; demo mode works without them.
+Requirements: Node.js 20.9+ and Git. Node.js 22 and npm are used in CI. OpenCode and GitHub CLI are optional; demo mode works without them.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The bridge binds only to `127.0.0.1:4174`. To build and serve the production app:
+Open <http://127.0.0.1:5175>. The bridge binds only to `127.0.0.1:4174`. To build and serve the production app:
 
 ```sh
 npm run build
 NODE_ENV=production npm start
 ```
 
+New installations start in the fictional demo village. Select a real repository from the realm menu to enter live mode; selecting the demo village pauses GitHub, work-connector, mail/calendar, Spotify, and agent monitoring. The selected mode is saved locally. **Settings → General → Demo workspace** resets the demo fixtures and returns to offline mode. Integration credentials and preferences can still be configured in Settings, but account connections and polling resume only in live mode.
+
+To force a process to remain offline even when its saved mode is live, set `GITKEEP_OFFLINE_DEMO=1` before starting it:
+
+```sh
+GITKEEP_OFFLINE_DEMO=1 npm start
+```
+
+In PowerShell, use `$env:GITKEEP_OFFLINE_DEMO = "1"; npm start`. This option rejects attempts to switch to live mode until the variable is removed.
+
+Use **Cmd+K** (macOS) or **Ctrl+K** to search available village commands. The search button in the top bar opens the same palette.
+
+**Today** in the top bar brings together your agent, PR, work and calendar summaries. You can keep three priorities per realm there; they are stored in this browser's local storage, are not synced or sent to agents, and remain until edited or browser data is cleared. Demo summaries use sample data. Integration timestamps and errors indicate when information may be incomplete.
+
 ### macOS desktop app
 
-The local desktop build requires Node.js 20+, Rust/Cargo and the macOS Tauri prerequisites (including Xcode Command Line Tools). Build on the Mac architecture you intend to run on:
+The local desktop build requires Node.js 20.9+, Rust/Cargo and the macOS Tauri prerequisites (including Xcode Command Line Tools). Build on the Mac architecture you intend to run on:
 
 ```sh
 npm install
@@ -33,15 +47,21 @@ The app starts its own loopback server and stops it when the window closes. If a
 
 ### Performance and power
 
-Under **Settings → Village → Village performance**, choose Auto, Balanced, Performance or Battery Saver. The selection is saved locally. Auto uses up to 60 FPS on AC power and 30 FPS on battery. When power status is unavailable, including in browsers without the Battery Status API, Auto uses Balanced (30 FPS). The macOS desktop app checks its power source through a native bridge; manual profiles work in either version. Sustained missed frames gradually reduce rendering resolution and shadows; recovery is slower to prevent frequent switching. Hidden tabs and minimized windows pause scene rendering and simulation while monitoring and timers remain active, subject to the browser or operating system suspending background tabs.
+Under **Settings → Village → Village performance**, choose Auto, Balanced, Performance or Battery Saver. The selection is saved locally. Auto uses up to 60 FPS on AC power and 30 FPS on battery. When power status is unavailable, including in browsers without the Battery Status API, Auto uses Balanced (30 FPS). The macOS desktop app checks its power source through a native bridge; manual profiles work in either version. Sustained missed frames gradually reduce rendering resolution and shadows; recovery is slower to prevent frequent switching. Hidden tabs and minimized windows pause scene rendering and simulation while monitoring and timers remain active, subject to the browser or operating system suspending background tabs. Turn off **3D village** in the same settings to use the work panels without rendering; the panels also remain available if WebGL fails.
+
+The Pomodoro clock does not schedule updates when there is no session; paused sessions check for agent changes every 20 seconds. Running sessions update the clock four times per second and reconcile elapsed time when the page becomes visible.
 
 For repeatable measurements, compare the same viewport, realm and quality profile after the scene has loaded: idle, working agents, an encounter, and a hidden or minimized window. Record CPU, GPU and memory in Activity Monitor, startup time, and frame rate before and after changes. In a development browser console, `window.__gitkeep.debug().performance` reports the latest five-second frame rate, last CPU-side frame time, pixel ratio, shadow state, draw calls and triangles; it does not measure GPU time. No performance measurements are transmitted.
 
+For village layout work in development, `window.__gitkeep.navMapSvg()` returns an SVG snapshot of walkable and blocked cells, paths, water, landmarks, planned unlock plots, current actors, camera position and simulation bounds. Copy the returned text to an `.svg` file to inspect it. It does not record traffic history or show the camera frustum; dynamic seasonal blockers appear as blocked cells. The map is generated only when requested and contains no agent names.
+
 ## Data and privacy
 
-Village configuration, PR seen marks, work-item seen revisions and chronicle metadata are stored in `~/.gitkeep/gitkeep.json` with user-only file permissions. Seen marks are shared by the desktop and browser on the same local bridge. Chronicle retention is unlimited until the file is deleted. Gitkeep stores timestamps, session IDs, neutral agent labels, states and validated tool names. For cost tracking it also stores, per session, token counts, the model identifier and cost figures (USD), plus per-day totals. For PR deployments it also stores a bounded, account-scoped set of reached milestones (repository/PR identifiers, merge/deployed commits, environment, evidence link and timestamp), so known arrivals survive restarts and rollbacks. The bridge store does not persist issue bodies, PR titles or bodies, prompts, arguments, event paths, reasoning, or tool output. Separately, new OpenCode failure graves can store the last prompt, up to three assistant text excerpts, and the reported error in the browser's local storage. These excerpts may contain sensitive information. They are bounded, are not added to the chronicle, and are removed along with the grave when it is cleared or expires in the village. Failure excerpts are temporarily held in bridge memory for up to 24 hours. Quest prompts and issue context are sent directly to OpenCode and are not stored by Gitkeep otherwise. Delete this file to clear locally stored Gitkeep history and configuration.
+Village configuration, PR seen marks, work-item seen revisions and chronicle data are stored in `~/.gitkeep/gitkeep.json` with user-only file permissions. Seen marks are shared by the desktop and browser on the same local bridge. Chronicle retention is unlimited until the file is deleted. Gitkeep stores timestamps, session IDs, neutral agent labels, states and validated tool names. For enabled, supported harnesses it also keeps bounded prompts, assistant replies and thinking text (including subagents), tool inputs, shell commands and tool outputs, up to 12,000 characters per Chronicle detail. Credential-like values, common API-key formats and private-key blocks are redacted before storage, but redaction is best-effort and cannot detect every secret; prompts and thinking may contain sensitive information, so review details before sharing them. For cost tracking Gitkeep stores, per session, token counts, the model identifier and cost figures (USD), plus per-day totals. For PR deployments it also stores a bounded, account-scoped set of reached milestones (repository/PR identifiers, merge/deployed commits, environment, evidence link and timestamp), so known arrivals survive restarts and rollbacks. Issue bodies and PR titles/bodies are not collected by GitHub polling; if included in prompts or agent output, they may appear in the Chronicle. Separately, new OpenCode failure graves can store the last prompt, up to three assistant text excerpts, and the reported error in the browser's local storage. These excerpts may contain sensitive information. They are bounded, are not added to the chronicle, and are removed along with the grave when it is cleared or expires in the village. Failure excerpts are temporarily held in bridge memory for up to 24 hours. Delete this file to clear locally stored Gitkeep history and configuration.
 
 MCP connectors (see below) store which connectors you switched on or off, the keys and revisions of previously hidden work items, and seen revisions and timestamps. Titles, descriptions, messages and any other content read from a connected service are held in memory only and never written to disk, the Chronicle, logs or notifications.
+
+Mail and calendar integrations keep account metadata (provider, email address, display name, calendar names and ids, on/off choices, poll interval and quiet hours) and only seen item ids and timestamps in `~/.gitkeep/integrations.json` (owner-only). OAuth client credentials, access tokens and refresh tokens are stored locally in the macOS Keychain (service `dev.gitkeep.integrations`) through the built-in `security` tool, with an owner-only `~/.gitkeep/integrations-secrets.json` fallback when Keychain is unavailable or outside macOS. Mail senders, subjects, snippets, event titles and locations are held in memory only and are never written to disk, the Chronicle, logs or native notifications. Syncing is read-only: Gitkeep never marks messages read, sends or edits mail, or changes or deletes calendar events. Disconnecting an account deletes its local tokens and seen ids.
 
 The bridge accepts loopback connections only and rejects cross-origin or unguarded mutation requests. GitHub is optional for session monitoring. Quest dispatch requires an explicit confirmation in the Quest Board, uses an existing worktree, and requires a separate acknowledgement for dirty worktrees. Permission responses include allow once, deny, and always allow (with an additional confirmation). Optional macOS notifications expose only the repository and neutral agent label.
 
@@ -155,11 +175,11 @@ SPOTIFY_CLIENT_ID=...
 SPOTIFY_CLIENT_SECRET=...
 ```
 
-In the app's dashboard settings add the Redirect URI the panel shows (with `npm run dev` it is `http://127.0.0.1:5173/api/spotify/callback`; override with `SPOTIFY_REDIRECT_URI`). Then click the lyre and "Log in with Spotify". This is the [Authorization Code flow](https://developer.spotify.com/documentation/web-playback-sdk/howtos/web-app-player): the server keeps the refresh token in `~/.gitkeep/spotify.json` (owner-only) and renews the access token itself, so you log in once. Playing in the village needs Premium. The raw token is handed only to the village page, for the player.
+In the app's dashboard settings add the Redirect URI the panel shows (with `npm run dev` it is `http://127.0.0.1:5175/api/spotify/callback`; override with `SPOTIFY_REDIRECT_URI`). Then click the lyre and "Log in with Spotify". This is the [Authorization Code flow](https://developer.spotify.com/documentation/web-playback-sdk/howtos/web-app-player): the server keeps the refresh token in `~/.gitkeep/spotify.json` (owner-only) and renews the access token itself, so you log in once. Playing in the village needs Premium. The raw token is handed only to the village page, for the player.
 
 While Spotify plays, **Pythia**, an oracle priestess, appears beside the lyre. She sings and dances now and then, and for songs with lyrics a speech bubble shows the lyrics a stanza at a time, following the song. When the village is attacked she cries out and runs for the chapel, and comes back when it is safe. Click her to see the album of the song she is singing. Lyrics come from [LRCLIB](https://lrclib.net), a free lyrics database: the server sends it only the song title, artist, album and length, and caches the answers. Songs it does not know simply have no bubbles.
 
-In the Pomodoro **Audio** tab, choose the **Spotify account** source to play Spotify during focus rounds (pausing for breaks unless music is kept on). Paste a playlist, album or song link to start with, or leave it empty to carry on with whatever you last played. A small player with the cover, title and controls appears on the floating clock.
+In the Pomodoro **Audio** tab, choose the **Spotify account** source to play Spotify during focus rounds (pausing for breaks unless music is kept on). Paste a playlist, album or song link to start with, or leave it empty to carry on with whatever you last played. A small player with the cover, title and controls appears on the floating clock. Pausing it by hand keeps it paused through later rounds until you press play again or start a new session.
 
 ## MCP connectors
 
@@ -190,6 +210,14 @@ Servers are defined in `~/.gitkeep/mcp.json`, and only there. The interface can 
 - Each connector shows whether it is connected, partial, not checked recently, disconnected, permission denied or rate limited. Items from a connector that has not been confirmed recently stay visible but greyed out and are not counted. Father Aldric announces connection failures and recoveries.
 - Work items can be marked seen or unseen; opening one at its source marks the displayed revision seen. Seen items stay visible at the bottom, and the first successful connection establishes a baseline. With the current Azure DevOps tools, revisions are checked for comment-count, status and assignee changes and attributed to the signed-in user before announcing. A bounded number of missed revisions can be replayed. If a gap exceeds the budget or attribution is unavailable, the connector reports incomplete history instead of guessing; open and mark the ticket reviewed to acknowledge the gap. A reassigned item stays visible until acknowledged. Legacy servers fall back to a general changed-date revision and may include your own changes.
 - The demo village shows sample data. The Azure DevOps adapter supports the legacy `wit_my_work_items` / `wit_get_work_items_batch_by_ids` tools and the current read-only `wit_work_item` and `wit_query` actions. Project discovery requires `core_list_projects`. If these are unavailable, the connector reports partial coverage or an error on the Connectors tab.
+
+## Mail and calendar
+
+Connect Gmail, Google Calendar, Outlook Mail and Outlook Calendar in **Settings → Integrations → Mail & calendar**. Each provider uses your own OAuth app registration (Google Cloud OAuth client and/or Microsoft Entra app registration): paste the client ID and optional client secret in Settings, add the redirect URI shown there, then click **Connect account** and approve the read-only consent once. Multiple accounts per provider are supported; each account can be paused, synced, disconnected, limited to mail or calendar, given its own poll interval (at least one minute) and given its own selected calendars. Redirect URIs are `http://127.0.0.1:4174/api/integrations/<provider>/callback` in production or the matching `http://127.0.0.1:5175/...` address while using the Vite dev server.
+
+Google uses PKCE with `gmail.readonly`, `calendar.readonly`, `openid`, `email` and `profile`; its OAuth consent screen can stay in Testing mode for personal use, but Google expires refresh tokens after 7 days for Testing apps, so publish the app for long-lived connections. Microsoft uses PKCE with delegated Graph `Mail.Read`, `Calendars.Read`, `User.Read` and `offline_access`; a Web redirect URI uses a client secret, while a public client can use PKCE without one. All tokens stay on this Mac in the Keychain or the owner-only fallback file and are renewed automatically; see **Data and privacy** above for exactly what is stored.
+
+Wren, the village herald, is a permanent resident with her own character slot (**Village → Characters → Herald / postmaster**). On the first successful sync each account's existing unread inbox mail and upcoming events become a silent baseline. After that Wren announces new mail as one short summary per poll and announces new calendar events when they appear within the next 7 days, plus one reminder 10 minutes before timed events start. All-day events are announced when they appear; declined and cancelled events are skipped. Wren stays in the village day and night; announcements can be held during local quiet hours (default 22:00–07:00), then spoken when quiet hours end. Connection failures and recoveries are announced once. Click Wren to open the read-only mail and calendar panel backed by in-memory data; the demo village shows clearly labelled sample notices there.
 
 ## Development
 

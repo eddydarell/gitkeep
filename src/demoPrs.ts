@@ -85,5 +85,5 @@ export const DEMO_ANNOUNCEMENTS: Announcement[] = [
   note("demo-6", "new-pr-merged", false, merged, "Trim startup logging was merged"),
 ];
 
-/** Interval for the demo script, in ms (25 to 40 seconds). */
-export const demoAnnounceDelay = (random: () => number = Math.random) => 25_000 + random() * 15_000;
+/** Fixed interval for the deterministic demo script. */
+export const demoAnnounceDelay = () => 30_000;

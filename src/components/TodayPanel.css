@@ -1,0 +1,16 @@
+.today-panel { width: min(820px, 100%); max-height: min(90vh, 720px); display: flex; flex-direction: column; overflow: hidden; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+.today-panel > header { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 20px; border-bottom: 1px solid var(--border); }
+.today-panel h2 { margin: 4px 0; font: 24px var(--font-display); }
+.today-panel header p { margin: 0; color: var(--muted); }
+.today-body { overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 20px; }
+.today-body h3 { margin: 0 0 8px; font-size: 15px; }
+.today-hint { margin: 0 0 14px; color: var(--muted); line-height: 1.5; font-size: 12px; }
+.today-priority { display: flex; align-items: center; gap: 9px; margin: 8px 0; }
+.today-priority input[type="text"], .today-priority input:not([type]) { flex: 1; min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--card-2); }
+.today-action { margin-top: 10px; padding: 9px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); }
+.today-error { color: var(--danger); }
+.today-cards { display: grid; gap: 8px; margin-bottom: 14px; }
+.today-cards button { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 11px; text-align: left; background: var(--card-2); border: 1px solid var(--border); border-radius: 7px; }
+.today-cards button:not(:disabled):hover { border-color: var(--accent); }
+.today-cards span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+@media (max-width: 640px) { .today-body { grid-template-columns: 1fr; gap: 20px; } }

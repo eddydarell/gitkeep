@@ -46,6 +46,7 @@ export function SpotifyPanel({ spotify, onClose }: SpotifyPanelProps) {
   const search = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!query.trim()) { setResults(null); return; }
+    if (!spotify.enabled) { setSearchError("Spotify is paused while demo mode is active."); return; }
     setSearching(true);
     setSearchError("");
     try {
@@ -102,14 +103,14 @@ export function SpotifyPanel({ spotify, onClose }: SpotifyPanelProps) {
           <div className="spotify-setup">
             <AlertTriangle size={18} />
             <div>
-              <strong>{!status.configured ? "Spotify is not connected" : status.code === "rate-limited" ? "Spotify is rate limiting this app" : "Spotify did not accept the login"}</strong>
+              <strong>{status.code === "demo" ? "Spotify is paused in demo mode" : !status.configured ? "Spotify is not connected" : status.code === "rate-limited" ? "Spotify is rate limiting this app" : "Spotify did not accept the login"}</strong>
               <p>{status.error}</p>
-              {status.code === "rate-limited"
+              {status.code === "demo" ? null : status.code === "rate-limited"
                 ? <p>The lyre will retry on its own; "Check again" tries now.</p>
                 : status.canLogin
                   ? <p>Log in again to get a fresh session. Redirect URI to register: <code>{status.redirectUri}</code></p>
                   : <p>Add <code>SPOTIFY_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_SECRET</code> from your Spotify app to <code>.env</code>. The file is re-read every time, so no restart is needed.</p>}
-              <button className="spotify-primary" onClick={() => void refresh()}>Check again</button>
+              {status.code !== "demo" && <button className="spotify-primary" onClick={() => void refresh()}>Check again</button>}
               {status.canLogin && status.code !== "rate-limited" && <a className="spotify-secondary" href="/api/spotify/login">Log in with Spotify</a>}
             </div>
           </div>

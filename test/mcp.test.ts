@@ -264,6 +264,24 @@ function config(overrides: Partial<ServerConfig> = {}): ServerConfig {
   return { id: "ado", label: "Azure DevOps", adapter: "azure-devops", transport: "stdio", command: "x", args: [], env: {}, headers: {}, enabled: true, options: { project: "Shop", organization: "contoso" }, pollSeconds: 60, ...overrides };
 }
 
+test("demo connector setup reads local config and changes preferences without polling", async () => {
+  let calls = 0;
+  const manager = new ConnectorManager({
+    loadConfig: async () => ({ path: "mcp.json", exists: true, servers: [config()], problems: [] }),
+    connect: () => {
+      calls += 1;
+      return { async call() { return []; }, async close() {} };
+    },
+  });
+  await manager.start(false);
+  assert.equal(manager.board().connectors.length, 1);
+  assert.equal(calls, 0);
+  assert.equal(await manager.setEnabled("ado", false), true);
+  assert.equal(await manager.setEnabled("ado", true), true);
+  assert.equal(calls, 0, "editing local connector settings in demo mode does not connect");
+  await manager.stop();
+});
+
 function managerFor(connection: ManagedConnection, clock: { now: number }, extra: Partial<ConstructorParameters<typeof ConnectorManager>[0]> = {}, cfg = config()) {
   return new ConnectorManager({
     loadConfig: async () => ({ path: "mcp.json", exists: true, servers: [cfg], problems: [] }),

@@ -3,10 +3,11 @@ import { join } from "node:path";
 import type { Harness } from "./types.js";
 import { detectDirectory, home, listDir } from "./files.js";
 import { Tailer, addTokens, finishTurn, parseJson, parseTime, rec, str, num, startTool, touch, type TailAccum, type TailEvent, type TailFile } from "./tail.js";
+import { safeLogContent } from "../privacy.js";
 
 const MODEL = /^[\w./:@+-]{1,160}$/;
 
-/** Reduces one line of a Copilot CLI `events.jsonl`. Message and tool output text are never read. */
+/** Reduces Copilot CLI events to activity and redacted assistant/tool details. */
 export function reduceCopilotCliLine(acc: TailAccum, line: string): TailEvent[] {
   const entry = parseJson(line);
   if (!entry) return [];
@@ -21,17 +22,34 @@ export function reduceCopilotCliLine(acc: TailAccum, line: string): TailEvent[] 
     if (cwd) acc.cwd = cwd;
     const model = str(data.selectedModel);
     if (model && MODEL.test(model)) acc.model = { providerID: "github-copilot", id: model };
-  } else if (type === "user.message" || type === "assistant.turn_start") {
+  } else if (type === "user.message") {
+    acc.done = false;
+    const message = rec(data.message);
+    const content = safeLogContent(str(data.content) ?? str(data.message) ?? str(message.text));
+    if (content) events.push({ kind: "output", ts, summary: "user prompt", content });
+  } else if (type === "assistant.turn_start") {
     acc.done = false;
     acc.scratch.hasTools = false;
   } else if (type === "assistant.message") {
     acc.scratch.hasTools = Array.isArray(data.toolRequests) && data.toolRequests.length > 0;
     const model = str(data.model);
     if (model && MODEL.test(model)) acc.model = { providerID: "github-copilot", id: model };
+    const message = rec(data.message);
+    const content = safeLogContent(str(data.content) ?? str(data.message) ?? str(message.text) ?? str(message.content));
+    if (content) events.push({ kind: "output", ts, activity: "writing", summary: "agent output", content });
   } else if (type === "tool.execution_start") {
-    events.push(startTool(acc, data.toolName, ts));
+    events.push(startTool(acc, data.toolName, ts, data.arguments ?? data.input ?? data.command));
+  } else if (type === "tool.execution_complete" || type === "tool.execution_end") {
+    const content = safeLogContent(data.result ?? data.output);
+    if (content) events.push({ kind: "output", ts, summary: "tool output", content });
+  } else if (/^assistant\.(?:reasoning|thinking|thought)$/.test(type)) {
+    const content = safeLogContent(data.thinking ?? data.reasoning ?? data.content ?? data.text);
+    if (content) events.push({ kind: "output", ts, activity: "thinking", summary: "agent thinking", content });
   } else if (type === "subagent.started") {
     events.push(startTool(acc, "task", ts));
+  } else if (/^subagent\.(?:message|output|complete|completed|finished)$/.test(type)) {
+    const content = safeLogContent(data.response ?? data.output ?? data.result ?? data.message ?? data.text);
+    if (content) events.push({ kind: "output", ts, summary: "subagent response", content });
   } else if (type === "session.usage_record") {
     const usage = rec(data.usage);
     addTokens(acc, { input: num(usage.inputTokens), output: num(usage.outputTokens), cacheRead: num(usage.cacheReadTokens), cacheWrite: num(usage.cacheWriteTokens), reasoning: num(usage.reasoningTokens) });

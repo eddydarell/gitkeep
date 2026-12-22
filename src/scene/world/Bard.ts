@@ -16,8 +16,9 @@ export interface BardHooks {
 
 /** Seconds before a visit when the ballad is requested. */
 const PREFETCH_LEAD = 30;
-const MAX_LISTENERS = 5;
+const MAX_LISTENERS = 14;
 const NOTE_COLORS = [0xffe27a, 0xffffff, 0xfff1b0];
+export const BARD_CHEER_LINES = ["Bravo!", "Encore!", "A lovely tune!", "Sing it again!", "What a ballad!", "Beautifully sung!"];
 
 /** Seconds of sim time until the next bard visit (3 to 5 minutes). */
 export function nextBardDelay(random: () => number): number {
@@ -58,6 +59,7 @@ export class Bard {
   private nextNote = 0;
   private nextSparkle = 0;
   private nextRecruit = 0;
+  private nextCheer = 0;
   private ducking = false;
   private serial = 0;
   private listeners: Listener[] = [];
@@ -106,6 +108,7 @@ export class Bard {
 
   private releaseListener(entry: Listener) {
     const { actor } = entry;
+    actor.listening = false;
     if (actor.disposed) return;
     actor.faceTarget = null;
     actor.nextDecisionAt = this.ctx.now() + 0.5;
@@ -202,6 +205,7 @@ export class Bard {
     this.nextNote = now + 0.3;
     this.nextSparkle = now + 0.5;
     this.nextRecruit = now;
+    this.nextCheer = now + 7 + ctx.random() * 5;
     bard.faceTarget = { x: ctx.center.x, z: ctx.center.z };
     bard.nextDecisionAt = this.endsAt + 999;
     this.sitDown(bard, this.endsAt - now);
@@ -216,23 +220,27 @@ export class Bard {
     const taken = new Set(this.listeners.map((entry) => entry.actor.id));
     const candidates = [...ctx.actors.values()].filter((actor) =>
       actor.kind === "villager" && !actor.soldier && !actor.worldActor && !actor.ambient && !actor.resident && !actor.disposed && !actor.sleeping
-      && actor.mode === "roaming" && !taken.has(actor.id)
-      && Math.hypot(actor.object.position.x - pos.x, actor.object.position.z - pos.z) <= 18);
+      && actor.mode === "roaming" && !actor.greet && !actor.listening && !actor.parentActorId && !taken.has(actor.id)
+      && Math.hypot(actor.object.position.x - pos.x, actor.object.position.z - pos.z) <= 22);
     if (!candidates.length) return;
     const actor = candidates[Math.floor(ctx.random() * candidates.length)];
     const index = this.listeners.length;
-    const spot = listenerSpot(here, ctx.center, index, MAX_LISTENERS, 2.5 + ctx.random() * 1.5);
+    const radius = 2.8 + (index % 3) * 1.1 + ctx.random() * 0.35;
+    const spot = listenerSpot(here, ctx.center, index, MAX_LISTENERS, radius);
     const target = ctx.loco.freeSpot(spot, actor, 1.5) ?? spot;
     actor.nextDecisionAt = now + 8;
-    const entry: Listener = { actor, until: now + 20 + ctx.random() * 20 };
+    actor.listening = true;
+    const entry: Listener = { actor, until: this.endsAt };
     const ok = ctx.loco.route(actor, target, {
       speed: "walk",
       onArrive: () => {
+        if (actor.disposed || actor.listening === false) return;
         actor.faceTarget = { x: here.x, z: here.z };
         actor.nextDecisionAt = ctx.now() + 8;
       },
     });
     if (ok) this.listeners.push(entry);
+    else actor.listening = false;
   }
 
   update(_delta: number, now: number) {
@@ -291,15 +299,28 @@ export class Bard {
       });
     }
     if (now >= this.nextRecruit) {
-      this.nextRecruit = now + 3;
+      this.nextRecruit = now + 1.6;
       this.recruit(bard, now);
     }
+    if (now >= this.nextCheer) {
+      this.nextCheer = now + 6 + ctx.random() * 6;
+      const arrived = this.listeners.filter((entry) => !entry.actor.disposed && !entry.actor.moving && entry.actor.mode === "roaming");
+      if (arrived.length) {
+        const listener = arrived[Math.floor(ctx.random() * arrived.length)].actor;
+        ctx.say(listener, BARD_CHEER_LINES[Math.floor(ctx.random() * BARD_CHEER_LINES.length)], 2600);
+        listener.nextDecisionAt = now + 8;
+      }
+    }
     this.listeners = this.listeners.filter((entry) => {
-      if (entry.actor.disposed || entry.actor.mode !== "roaming") return false;
+      if (entry.actor.disposed || entry.actor.mode !== "roaming") {
+        entry.actor.listening = false;
+        return false;
+      }
       if (now >= entry.until) {
         this.releaseListener(entry);
         return false;
       }
+      entry.actor.faceTarget = { x: pos.x, z: pos.z };
       entry.actor.nextDecisionAt = Math.max(entry.actor.nextDecisionAt, now + 8);
       return true;
     });

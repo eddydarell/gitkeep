@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  PRESETS, STALE_MS, announcementFor, buildPlan, buildReport, clampConfig, createRun, csvCell, currentStreak, finishRun, formatClock, localDay, mergeAgents,
-  parseMusicLink, pause, rangeBounds, remainingMs, resume, sanitizeSession, skip, snapshotAgents, tick, toCsv, type PomodoroRun, type RunInput,
+  PRESETS, STALE_MS, announcementFor, buildPlan, buildReport, clampConfig, createRun, csvCell, currentStreak, cycleStates, finishRun, formatClock, localDay, mergeAgents,
+  POMODORO_MUSIC_PRESETS, cycleMusicPreset, musicLinkForPreset, parseMusicLink, pause, rangeBounds, remainingMs, resume, sanitizeSession, skip, snapshotAgents, tick, toCsv, type PomodoroRun, type RunInput,
 } from "../src/pomodoro.js";
 import { emptyGlobalStats } from "../src/statsTypes.js";
 import { evaluateTrophies } from "../src/trophies.js";
@@ -31,6 +31,17 @@ const input = (overrides: Partial<RunInput> = {}): RunInput => ({
   autoStart: true, realmId: "r1", realmName: "Realm", agents: [], ...overrides,
 });
 
+test("default music presets include the supplied YouTube links and preserve personal links", () => {
+  assert.equal(POMODORO_MUSIC_PRESETS.length, 11);
+  for (const preset of POMODORO_MUSIC_PRESETS) assert.equal(parseMusicLink(preset.url)?.provider, "youtube", preset.label);
+  const personal = "https://www.youtube.com/watch?v=abcdefghijk";
+  assert.equal(musicLinkForPreset("lofi", personal), POMODORO_MUSIC_PRESETS[0].url);
+  assert.equal(musicLinkForPreset("custom", personal), personal);
+  assert.equal(cycleMusicPreset("lofi", -1), POMODORO_MUSIC_PRESETS.at(-1)?.id);
+  assert.equal(cycleMusicPreset("synthwave-sleep", 1), POMODORO_MUSIC_PRESETS[0].id);
+  assert.equal(cycleMusicPreset("custom", 1), POMODORO_MUSIC_PRESETS[0].id);
+});
+
 test("plan alternates focus and breaks, with a long break every Nth round and no trailing break", () => {
   const plan = buildPlan(input().config);
   assert.deepEqual(plan.map((step) => step.phase), ["focus", "short-break", "focus", "long-break", "focus"]);
@@ -38,6 +49,11 @@ test("plan alternates focus and breaks, with a long break every Nth round and no
   assert.equal(plan.at(-1)?.phase, "focus");
   assert.equal(clampConfig({ focusMin: 9999, rounds: 0 }, PRESETS.work).focusMin, 180);
   assert.equal(clampConfig({ rounds: 0 }, PRESETS.work).rounds, 1);
+});
+
+test("cycle states mark passed rounds indigo and the current round for a glow", () => {
+  assert.deepEqual(cycleStates(4, 2), ["passed", "current", "upcoming", "upcoming"]);
+  assert.deepEqual(cycleStates(1, 1), ["current"]);
 });
 
 test("the timer counts down, advances phases at exact boundaries and completes", () => {

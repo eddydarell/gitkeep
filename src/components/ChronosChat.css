@@ -1,0 +1,15 @@
+.chronos-chat { width: min(600px, 94vw); height: min(680px, 88vh); }
+.chronos-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 22px; }
+.chronos-message { max-width: 88%; margin: 0; padding: 10px 13px; border: 1px solid var(--border); border-radius: 13px; background: var(--card-2); color: var(--fg); font-size: 13px; line-height: 1.55; white-space: pre-line; }
+.chronos-message.you { align-self: flex-end; background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.chronos-suggestions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 12px; }
+.chronos-suggestions button, .chronos-links button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 11px; }
+.chronos-suggestions button:hover, .chronos-links button:hover { color: var(--fg); background: var(--accent-soft); }
+.chronos-input { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
+.chronos-input input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: var(--card-2); color: var(--fg); }
+.chronos-input input:focus { border-color: var(--accent); }
+.chronos-input button { width: 40px; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-fg); }
+.chronos-input button:disabled { opacity: .45; }
+.chronos-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 18px 16px; }
+.chronos-links span { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--dim); font-size: 10px; }
+@media (max-width: 520px) { .chronos-links span { width: 100%; margin-left: 0; } }

@@ -5,7 +5,6 @@ import type { WorldContext } from "./context";
 
 export const TIMEKEEPER_ID = "village-timekeeper";
 const BUBBLE_MS = 6500;
-const LINGER = 12;
 const TONE_COLORS: Record<string, number[]> = {
   focus: [0xff8a5c, 0xffc27a, 0xffffff],
   break: [0x7ed99a, 0xb8f0c6, 0xffffff],
@@ -14,13 +13,10 @@ const TONE_COLORS: Record<string, number[]> = {
 };
 
 /**
- * Chronos, the timekeeper elder. He stands in the square while a Pomodoro session runs, rings the bell at every phase
- * change and says what comes next, then wanders off once the session is over.
+ * Chronos, the timekeeper astronomer. He keeps the square, rings the bell at phase changes and opens the Pomodoro chronicle when clicked.
  */
 export class Timekeeper {
   private actor: Actor | null = null;
-  private active = false;
-  private lingerUntil = 0;
   private nextSpawnAt = 0;
   private cheerFrom = 0;
   private cheerUntil = 0;
@@ -29,24 +25,26 @@ export class Timekeeper {
   private pending: Array<{ text: string; tone: string }> = [];
   private readonly at = new THREE.Vector3();
 
-  constructor(private readonly ctx: WorldContext) {
+  constructor(private readonly ctx: WorldContext, private readonly onClick: () => void, private readonly onSay?: (text: string) => boolean) {
     ctx.onClick((click) => {
       if (click.actor?.id !== TIMEKEEPER_ID || !this.actor || this.actor.disposed) return false;
       this.cheer(ctx.now(), 1);
+      this.onClick();
       return true;
     });
   }
 
-  setActive(active: boolean) {
-    if (active === this.active) return;
-    this.active = active;
-    if (!active) this.lingerUntil = Math.max(this.lingerUntil, this.ctx.now() + LINGER);
-  }
-
   announce(text: string, tone: string) {
-    this.lingerUntil = Math.max(this.lingerUntil, this.ctx.now() + LINGER);
     this.pending.push({ text, tone });
     if (this.pending.length > 3) this.pending.splice(0, this.pending.length - 3);
+  }
+
+  /** Writes the point above Chronos's head into `out`; false before he appears. */
+  headAt(out: THREE.Vector3): boolean {
+    if (!this.actor || this.actor.disposed) return false;
+    out.copy(this.actor.object.position);
+    out.y += 2.35;
+    return true;
   }
 
   private cheer(now: number, seconds: number) {
@@ -86,18 +84,11 @@ export class Timekeeper {
       this.actor = null;
       this.nextSpawnAt = now + 3;
     }
-    const wanted = this.active || now < this.lingerUntil || this.pending.length > 0;
     if (!this.actor) {
-      if (wanted && now >= this.nextSpawnAt) this.spawn();
+      if (now >= this.nextSpawnAt) this.spawn();
       return;
     }
     const actor = this.actor;
-    if (!wanted) {
-      ctx.remove(actor, { fade: 1.6 });
-      this.actor = null;
-      this.nextSpawnAt = now + 2;
-      return;
-    }
     if (actor.mode === "roaming") actor.mode = "tending";
     if (actor.mode !== "tending" || actor.fadeTarget === 0) return;
 
@@ -119,7 +110,7 @@ export class Timekeeper {
 
     const next = now >= this.nextBubbleAt ? this.pending.shift() : undefined;
     if (next) {
-      ctx.say(actor, next.text, BUBBLE_MS);
+      if (!this.onSay?.(next.text)) ctx.say(actor, next.text, BUBBLE_MS);
       actor.object.getWorldPosition(this.at);
       ctx.sound("bell", { x: this.at.x, z: this.at.z });
       this.cheer(now, 2.2);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { safeEventSummary, safeToolName, stateForEvent } from "../server/privacy.js";
+import { safeEventSummary, safeLogContent, safeToolName, stateForEvent } from "../server/privacy.js";
 import { assetForAgent } from "../src/scene/AssetRegistry.js";
 import { VillageAudio } from "../src/scene/VillageAudio.js";
 import { villageIdForPath } from "../server/store.js";
@@ -29,6 +29,23 @@ test("chronicle summary is derived from event type, never event contents", () =>
   assert.equal(summary, "execution started");
   assert.equal(summary.includes(prompt), false);
   assert.equal(summary.includes("/Users/private"), false);
+});
+
+test("chronicle details redact labeled credentials and common token formats, and stay bounded", () => {
+  const content = safeLogContent({
+    command: "curl -H 'Authorization: Bearer abcdefghijklmnop' https://example.test",
+    env: "OPENAI_API_KEY=sk-proj-12345678901234567890",
+    azure: "AZURE_OPENAI_API_KEY=0123456789abcdef0123456789abcdef",
+    nested: { password: "hunter2", prompt: "keep this prompt", reasoning: "keep this thought", normal: "kept" },
+  })!;
+  assert.equal(content.includes("abcdefghijklmnop"), false);
+  assert.equal(content.includes("sk-proj-12345678901234567890"), false);
+  assert.equal(content.includes("0123456789abcdef0123456789abcdef"), false);
+  assert.equal(content.includes("hunter2"), false);
+  assert.equal(content.includes("keep this prompt"), true);
+  assert.equal(content.includes("keep this thought"), true);
+  assert.equal(content.includes("kept"), true);
+  assert.equal(safeLogContent("output " + "x".repeat(20_000))!.length <= 12_000, true);
 });
 
 test("role-based GLB mapping returns the bundled model for agents and villagers", () => {

@@ -1,6 +1,6 @@
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import type { Agent, SetupStatus, Village } from "../src/types.js";
+import type { Agent, OpenCodeModelOption, SetupStatus, Village } from "../src/types.js";
 import { reconciledAgentState } from "./privacy.js";
 import { parseModel, parseTokens } from "./events.js";
 import type { Price } from "./usage.js";
@@ -150,14 +150,48 @@ export async function exportOpenCodeMessages(sessionID: string) {
   return result.messages;
 }
 
-export async function createOpenCodeSession(directory: string, title: string) {
+export async function createOpenCodeSession(directory: string, title: string, model?: { providerID: string; id: string }) {
   if (!client) throw new Error("OpenCode is not connected");
-  return client.session.create({ location: { directory }, title });
+  return client.session.create({ location: { directory }, title, ...(model ? { model } : {}) });
 }
 
 export async function promptOpenCodeSession(sessionID: string, text: string) {
   if (!client) throw new Error("OpenCode is not connected");
   return client.session.prompt({ sessionID, text });
+}
+
+function modelOption(value: unknown): OpenCodeModelOption | null {
+  const model = record(value);
+  const providerID = str(model.providerID);
+  const id = str(model.id, str(model.modelID));
+  const name = str(model.name, id);
+  if (!providerID || !id || !/^[\w./:@+-]{1,120}$/.test(providerID) || !/^[\w./:@+-]{1,160}$/.test(id)) return null;
+  return { providerID, id, name: (name || id).slice(0, 200) };
+}
+
+/** Lists the chat models OpenCode can start a session with, plus its default. */
+export async function listOpenCodeModels(directory?: string) {
+  if (!client) throw new Error("OpenCode is not connected");
+  const location = directory ? { directory } : undefined;
+  const [response, defaultResponse] = await Promise.all([
+    client.model.list({ location }),
+    client.model.default({ location }).catch(() => null),
+  ]);
+  const data = Array.isArray(response.data) ? response.data : [];
+  const models: OpenCodeModelOption[] = [];
+  const seen = new Set<string>();
+  for (const item of data) {
+    const raw = record(item);
+    if (raw.enabled === false || (typeof raw.type === "string" && raw.type !== "chat")) continue;
+    const option = modelOption(raw);
+    if (!option) continue;
+    const key = `${option.providerID}/${option.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    models.push(option);
+  }
+  models.sort((a, b) => a.providerID.localeCompare(b.providerID) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return { models, defaultModel: modelOption(record(defaultResponse).data) };
 }
 
 export async function replyToPermission(sessionID: string, requestID: string, decision: "once" | "always" | "reject") {

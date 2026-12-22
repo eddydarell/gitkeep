@@ -11,8 +11,8 @@ const TABS = [
   { id: "integrations", label: "Integrations", detail: "Services & agents", icon: Plug },
 ] as const;
 
-export function SettingsWindow({ sections, onClose }: { sections: Record<SettingsTab, ReactNode>; onClose: () => void }) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+export function SettingsWindow({ sections, onClose, initialTab = "general" }: { sections: Record<SettingsTab, ReactNode>; onClose: () => void; initialTab?: SettingsTab }) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabs = useRef<HTMLButtonElement[]>([]);
   const dialog = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);

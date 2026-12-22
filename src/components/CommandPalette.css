@@ -1,0 +1,15 @@
+.command-backdrop { z-index: 90; align-items: start; padding-top: min(16vh, 120px); }
+.command-palette { width: min(100%, 560px); max-height: min(70vh, 600px); display: flex; flex-direction: column; overflow: hidden; background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+.command-palette header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 8px; }
+.command-palette h2 { margin: 0; font-size: 16px; }
+.command-search { display: flex; align-items: center; gap: 10px; margin: 0 16px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--muted); }
+.command-search:focus-within { border-color: var(--accent); }
+.command-search input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--fg); }
+.command-count { margin: 10px 16px 4px; color: var(--muted); font-size: 11px; }
+.command-results { overflow: auto; padding: 0 8px 8px; }
+.command-result { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px; border: 0; border-radius: 7px; text-align: left; background: transparent; }
+.command-result:hover, .command-result:focus-visible { background: var(--accent-soft); }
+.command-result span, .command-empty { color: var(--muted); font-size: 12px; }
+.command-empty { padding: 0 10px; }
+.command-palette footer { padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+.command-palette footer kbd:not(:first-child) { margin-left: 10px; }

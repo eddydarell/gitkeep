@@ -2,11 +2,10 @@ import type { AgentActivity, AgentState, HarnessCapabilities, HarnessId, ModelId
 
 export type { HarnessCapabilities, HarnessId };
 
-export type ActivityKind = "spawn" | "complete" | "tool";
+export type ActivityKind = "spawn" | "complete" | "tool" | "output";
 
 /**
- * A lightweight, privacy-safe record of something an agent did. Emitted for every session of every
- * enabled harness, including sessions in directories that are not registered as villages.
+ * A record of visible activity and bounded, redacted content for enabled harness sessions.
  */
 export interface ActivityRecord {
   harness: HarnessId;
@@ -18,6 +17,10 @@ export interface ActivityRecord {
   ts: number;
   /** Tool name for `tool` records. */
   toolName?: string;
+  parentSessionId?: string;
+  activity?: AgentActivity;
+  summary?: string;
+  content?: string;
 }
 
 /** A session as seen by a read-only harness adapter, independent of any village. */

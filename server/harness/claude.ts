@@ -2,8 +2,9 @@ import { join } from "node:path";
 import type { Harness } from "./types.js";
 import { detectDirectory, home, listDir } from "./files.js";
 import { Tailer, addTokens, finishTurn, parseJson, parseTime, rec, str, num, startTool, touch, type TailAccum, type TailEvent, type TailFile } from "./tail.js";
+import { safeLogContent } from "../privacy.js";
 
-/** Reduces one line of a Claude Code transcript. Prompt and output text are never read. */
+/** Reduces Claude Code activity, including prompts, thinking and subagent transcripts. */
 export function reduceClaudeLine(acc: TailAccum, line: string): TailEvent[] {
   const entry = parseJson(line);
   if (!entry) return [];
@@ -35,11 +36,35 @@ export function reduceClaudeLine(acc: TailAccum, line: string): TailEvent[] {
     const blocks = Array.isArray(message.content) ? message.content : [];
     for (const block of blocks) {
       const item = rec(block);
-      if (item.type === "tool_use") events.push(startTool(acc, item.name, ts));
+      if (item.type === "tool_use") events.push(startTool(acc, item.name, ts, item.input));
+      else if (item.type === "thinking" && typeof (item.thinking ?? item.text) === "string") {
+        const content = safeLogContent(item.thinking ?? item.text);
+        if (content) events.push({ kind: "output", ts, activity: "thinking", summary: "agent thinking", content });
+      }
+      else if (item.type === "text" && typeof item.text === "string") {
+        const content = safeLogContent(item.text);
+        if (content) events.push({ kind: "output", ts, activity: "writing", summary: "agent output", content });
+      }
     }
     if (message.stop_reason === "end_turn" || message.stop_reason === "stop_sequence") events.push(finishTurn(acc, ts));
   } else if (entry.type === "user") {
     acc.done = false;
+    const blocks = Array.isArray(rec(entry.message).content) ? rec(entry.message).content as unknown[] : [];
+    const rawContent = rec(entry.message).content;
+    if (typeof rawContent === "string") {
+      const content = safeLogContent(rawContent);
+      if (content) events.push({ kind: "output", ts, summary: "user prompt", content });
+    }
+    for (const block of blocks) {
+      const item = rec(block);
+      if (item.type === "text" && typeof item.text === "string") {
+        const content = safeLogContent(item.text);
+        if (content) events.push({ kind: "output", ts, summary: "user prompt", content });
+      } else if (item.type === "tool_result") {
+        const content = safeLogContent(item.content);
+        if (content) events.push({ kind: "output", ts, summary: "tool output", content });
+      }
+    }
   } else if (entry.type === "system" && entry.subtype === "turn_duration") {
     events.push(finishTurn(acc, ts));
   }

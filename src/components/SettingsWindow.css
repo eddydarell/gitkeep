@@ -29,6 +29,13 @@
 .settings-content .pom-grid { margin-top: 12px; }
 .settings-content .pom-number input { color: var(--fg); }
 .settings-content .diagnostic-list + .diagnostic-list { margin-top: 10px; }
+.quest-defaults .settings-row + .settings-row { margin-top: 10px; }
+.quest-default-prompt { flex-direction: column; align-items: stretch; }
+.quest-default-prompt textarea { width: 100%; min-height: 92px; resize: vertical; padding: 9px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--card); color: var(--fg); font: 12px/1.5 var(--font-body); outline: none; }
+.quest-default-prompt textarea:focus { border-color: var(--accent); }
+.quest-default-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.quest-default-actions > span { margin-right: auto; }
+.quest-default-actions .subtle-button:disabled { opacity: 0.45; }
 .settings-guide { margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 12px; }
 .settings-guide summary { cursor: pointer; color: var(--fg); font-weight: 600; }
 .settings-guide p { color: var(--muted); line-height: 1.5; }
