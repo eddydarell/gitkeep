@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { parseProfile, QUALITY_KEY, type PowerSource, type QualityProfile } from "./quality";
+import { parseProfile, powerSourceFromBattery, QUALITY_KEY, type PowerSource, type QualityProfile } from "./quality";
 
-interface BatteryManager extends EventTarget { charging: boolean }
+interface BatteryManager extends EventTarget { charging: boolean; level: number }
 interface BatteryNavigator extends Navigator { getBattery?: () => Promise<BatteryManager> }
 interface TauriWindow extends Window {
   __TAURI__?: { core: { invoke: <T>(command: string) => Promise<T> } };
@@ -21,7 +21,7 @@ export function useQuality() {
     let active = true;
     let battery: BatteryManager | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
-    const updateBattery = () => { if (active && battery) setPower(battery.charging ? "plugged-in" : "battery"); };
+    const updateBattery = () => { if (active && battery) setPower(powerSourceFromBattery(battery.charging, battery.level)); };
     const tauri = (window as TauriWindow).__TAURI__;
     if (tauri) {
       const update = () => void tauri.core.invoke<PowerSource>("power_source")

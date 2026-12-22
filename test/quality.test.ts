@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { baseQuality, nextFrameTime, parseProfile, QualityController } from "../src/quality.js";
+import { baseQuality, nextFrameTime, parseProfile, powerSourceFromBattery, QualityController } from "../src/quality.js";
 
 test("auto selects power-aware targets and falls back to balanced", () => {
   assert.deepEqual(baseQuality("auto", "plugged-in"), { fps: 60, level: "high" });
@@ -12,6 +12,12 @@ test("manual profiles override the detected power source", () => {
   assert.deepEqual(baseQuality("performance", "battery"), { fps: 60, level: "high" });
   assert.deepEqual(baseQuality("battery", "plugged-in"), { fps: 30, level: "low" });
   assert.equal(parseProfile("bad data"), "auto");
+});
+
+test("ambiguous full-and-charging browser battery status uses Balanced", () => {
+  assert.equal(powerSourceFromBattery(true, 1), "unknown");
+  assert.equal(powerSourceFromBattery(true, 0.95), "plugged-in");
+  assert.equal(powerSourceFromBattery(false, 0.95), "battery");
 });
 
 test("quality degrades only after sustained missed frames and recovers more slowly", () => {

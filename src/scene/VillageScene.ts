@@ -61,6 +61,7 @@ import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
 import { Weather, type WeatherMode } from "./world/Weather";
 import { BASE_CAMERA_FOV, clampFirstPersonPitch, FIRST_PERSON_FOV, firstPersonPose } from "./firstPerson";
+import { retainFrameSample, summarizeFrameSamples, type FrameSample } from "./frameStats";
 
 export type { WildlifeTrigger } from "./world/Ecology";
 export type { Phase } from "./world/DayNight";
@@ -184,7 +185,7 @@ export interface SceneDebug {
   camera: { x: number; y: number; z: number; fov: number };
   cameraMode: SceneMode;
   firstPersonId: string | null;
-  performance: { fps: number; frameMs: number; pixelRatio: number; shadows: boolean; drawCalls: number; triangles: number };
+  performance: { fps: number; frameMs: number; frameIntervalMsMedian: number; frameIntervalMsP95: number; renderMsMedian: number; renderMsP95: number; sampleCount: number; pixelRatio: number; shadows: boolean; drawCalls: number; triangles: number };
   grid?: { minX: number; maxX: number; minZ: number; maxZ: number; walkable: number; source: Record<string, number> };
 }
 
@@ -391,6 +392,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let sampleFrames = 0;
   let measuredFps = 0;
   let frameMs = 0;
+  const frameSamples: FrameSample[] = [];
 
   let simTime = 0;
   let playbackSpeed = 1;
@@ -1757,7 +1759,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
     renderer.shadowMap.needsUpdate = true;
   };
-  const resetTiming = () => { lastFrameTime = 0; sampleStarted = 0; sampleFrames = 0; };
+  const resetTiming = () => { lastFrameTime = 0; sampleStarted = 0; sampleFrames = 0; measuredFps = 0; frameMs = 0; frameSamples.length = 0; };
   const animate = (now: number) => {
     if (disposed || document.hidden) { frame = 0; return; }
     frame = requestAnimationFrame(animate);
@@ -1816,7 +1818,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     if (ready) syncLabels();
     labels.update(camera, canvas.clientWidth, canvas.clientHeight);
     renderer.render(scene, camera);
-    frameMs = performance.now() - frameStarted;
+    const finishedAt = performance.now();
+    frameMs = finishedAt - frameStarted;
+    retainFrameSample(frameSamples, { at: finishedAt, intervalMs: elapsed, renderMs: frameMs });
   };
   const onVisibilityChange = () => {
     if (document.hidden) {
@@ -1914,7 +1918,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z, fov: camera.fov },
       cameraMode: currentMode,
       firstPersonId: firstPersonActive ? firstPersonId : null,
-      performance: { fps: document.hidden ? 0 : measuredFps, frameMs, pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+      performance: { fps: document.hidden ? 0 : measuredFps, frameMs, ...summarizeFrameSamples(frameSamples), pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
       grid: nav ? { minX: nav.minX, maxX: nav.maxX, minZ: nav.minZ, maxZ: nav.maxZ, walkable: nav.cellsFor(0.4).length, source: sourceCounts } : undefined,
       landmarks: Object.fromEntries(["house-two-story", "blacksmith", "tavern", "chapel", "watchtower", "windmill", "cottage-small", "well", "market-stall", "gate"].map((name) => [name, ready ? landmark(name) : null])),
       actors: [...actors.values()].map((actor) => ({

@@ -22,7 +22,7 @@ Start with sections 1–2. Then build sections 3 and 4 in parallel. Connect them
 
 ## 2. Set performance and accessibility requirements
 
-- [ ] Capture a baseline using `window.__gitkeep.debug().performance` and browser profiling. Record hardware, browser, viewport, quality, cold startup, time to usable controls, frame times (median and p95), draw calls, triangles, memory and CPU. Measure GPU time separately where available.
+- [ ] Capture a baseline using `window.__gitkeep.debug().performance` and browser profiling. Record hardware, browser, viewport, quality, cold startup, time to usable controls, frame times (median and p95), draw calls, triangles, memory and CPU. Measure GPU time separately where available. A provisional Balanced Mac sample is in `docs/performance-baseline.md`; CPU utilization, GPU time and repeatable scenarios remain outstanding.
 - [ ] Add a repeatable demo benchmark: idle, 10 and 30 active agents, weather/encounter, camera crossing districts, open inbox, hidden window and resume. Include integrated graphics and battery power. Save a comparison report with scene changes.
 - [ ] Target the existing 30 FPS Balanced and 60 FPS Performance profiles on documented reference devices. Start with p95 frame budgets of 33.3 ms and 16.7 ms respectively. Investigate regressions over 10% in startup, memory or frame time against the same device and scene. Calibrate thresholds from real measurements; avoid timing gates on shared CI runners.
 - [ ] Render navigation and work controls before loading the scene. Add a lightweight list view for low-power devices, WebGL failures, reduced motion and users who prefer it. Make every work action keyboard accessible.
