@@ -34,6 +34,14 @@ export const VILLAGER_CHAT_LINES = [
   "Did you hear the bard is back?",
 ];
 
+export const WEATHER_STATION_CHAT_LINES = [
+  "That mast behind the guild hall wasn't there yesterday.",
+  "No village smith could make metal that strange.",
+  "Do you think it fell from the stars?",
+  "It points at the clouds as if it's listening to them.",
+  "The guildmaster swears nobody ordered that tower.",
+];
+
 export const VILLAGER_TO_AGENT_LINES = [
   "How goes the quest?",
   "Good luck with your work!",
@@ -94,14 +102,18 @@ export function conversationLine(
   listener: Pick<Actor, "kind" | "role" | "name">,
   random: () => number,
   previous?: string,
+  weatherStationVisible = false,
 ): string {
-  const pool = speaker.kind === "agent" && listener.kind === "agent"
+  const regularPool = speaker.kind === "agent" && listener.kind === "agent"
     ? AGENT_CHAT_LINES
     : speaker.kind === "agent"
       ? AGENT_TO_VILLAGER_LINES
       : listener.kind === "agent"
         ? VILLAGER_TO_AGENT_LINES
         : VILLAGER_CHAT_LINES;
+  const pool = weatherStationVisible && (speaker.kind === "villager" || listener.kind === "villager")
+    ? [...WEATHER_STATION_CHAT_LINES, ...regularPool]
+    : regularPool;
   return pickLine(pool, random, previous);
 }
 
@@ -232,7 +244,7 @@ export class Social {
       const speaker = chat.speaker === 0 ? chat.a : chat.b;
       const listener = chat.speaker === 0 ? chat.b : chat.a;
       if (now >= this.nextBubbleAt) {
-        const line = conversationLine(speaker, listener, () => this.ctx.random(), chat.lastLine);
+        const line = conversationLine(speaker, listener, () => this.ctx.random(), chat.lastLine, Boolean(this.ctx.weatherStationVisible));
         this.speak(speaker, line, now, 2600);
         chat.lastLine = line;
       }

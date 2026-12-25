@@ -16,6 +16,7 @@ import { fetchStats, reportSceneEvent, type Celebration, type StatsMessage, type
 import { BalladPanel } from "./components/BalladPanel";
 import { SpotifyPanel } from "./components/SpotifyPanel";
 import { AlbumPreview } from "./components/AlbumPreview";
+import { WeatherStationFloat } from "./components/WeatherStationFloat";
 import { useSpotify } from "./useSpotify";
 import { useLyrics } from "./useLyrics";
 import { usePomodoroSpotify } from "./usePomodoroSpotify";
@@ -60,9 +61,13 @@ import { HarnessSettings } from "./components/HarnessSettings";
 import { OllamaSettings } from "./components/OllamaSettings";
 import { Heart as HeartIcon } from "lucide-react";
 import { CostPanel } from "./components/CostPanel";
+import { PermissionDialog } from "./components/PermissionDialog";
+import { QuestionDialog, type QuestionAnswer } from "./components/QuestionDialog";
 import { useQuality } from "./useQuality";
 import { QUALITY_LABELS, type QualityProfile } from "./quality";
 import { villageAudio } from "./scene/VillageAudio";
+import { useRealWeather } from "./useRealWeather";
+import { WEATHER_KIND_LABEL } from "./weather";
 import { useAttentionAlerts } from "./useAttentionAlerts";
 import { visibleInVillage, agentActivity } from "./scene/Behavior";
 import { ACTIVITY_LABEL } from "./scene/agents/poses";
@@ -134,8 +139,8 @@ const WEATHER_KEY = "gitkeep-weather";
 const REALM_KEY = "gitkeep-realm";
 const SPEED_KEY = "gitkeep-playback-speed";
 const PLAYBACK_SPEEDS = [0.5, 1, 2, 4];
-const WEATHER_ORDER: WeatherMode[] = ["clear", "rain", "auto"];
-const WEATHER_LABEL: Record<WeatherMode, string> = { clear: "Clear", rain: "Rain", auto: "Showers" };
+const WEATHER_ORDER: WeatherMode[] = ["clear", "rain", "auto", "live"];
+const WEATHER_LABEL: Record<WeatherMode, string> = { clear: "Clear", rain: "Rain", auto: "Showers", live: "Live" };
 const THREAT_BANNER: Record<ThreatKind, string> = {
   bear: "A bear is in the village",
   dragon: "A dragon attacks the village",
@@ -276,6 +281,7 @@ function App() {
   const [showBallad, setShowBallad] = useState(false);
   const [showSpotify, setShowSpotify] = useState(false);
   const [showAlbum, setShowAlbum] = useState(false);
+  const [weatherStationOpen, setWeatherStationOpen] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get("spotify") === "open") {
@@ -313,8 +319,10 @@ function App() {
   const [christmas, setChristmas] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(CHRISTMAS_KEY) === "on");
   const [weather, setWeather] = useState<WeatherMode>(() => {
     const saved = typeof window !== "undefined" ? window.localStorage.getItem(WEATHER_KEY) : null;
-    return saved === "rain" || saved === "auto" ? saved : "clear";
+    return saved === "rain" || saved === "auto" || saved === "live" ? saved : "clear";
   });
+  const realWeather = useRealWeather(weather === "live");
+  const [weatherSearch, setWeatherSearch] = useState("");
   const [peaceful, setPeaceful] = useState(() => typeof window !== "undefined" && window.localStorage.getItem("gitkeep-peaceful") === "on");
   const [raining, setRaining] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -629,6 +637,7 @@ function App() {
       onStarGirlClick: () => setShowPrs(true),
       onHeraldClick: () => setShowHerald(true),
       onTimekeeperClick: () => setShowChronos(true),
+      onWeatherStationClick: () => setWeatherStationOpen((open) => !open),
       onTimekeeperSay: (text) => {
         if (!pomodoroRunRef.current) return false;
         const id = chronosBubbleId.current + 1;
@@ -730,6 +739,12 @@ function App() {
     window.localStorage.setItem(WEATHER_KEY, weather);
   }, [weather, sceneReady]);
   useEffect(() => {
+    sceneRef.current?.setLiveWeather(weather === "live" ? realWeather.weather : null);
+  }, [realWeather.weather, sceneReady, weather]);
+  useEffect(() => {
+    if (weather !== "live" || !sceneEnabled || !sceneReady) setWeatherStationOpen(false);
+  }, [weather, sceneEnabled, sceneReady]);
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("gitkeep-theme", theme);
   }, [theme]);
@@ -771,13 +786,15 @@ function App() {
       return !current;
     });
   }, []);
+  const setWeatherMode = useCallback((next: WeatherMode) => {
+    setWeather(next);
+    if (next !== "clear") setChristmas(false);
+    if (next === "live" && !realWeather.location) realWeather.useCurrentLocation();
+  }, [realWeather.location, realWeather.useCurrentLocation]);
   const cycleWeather = useCallback(() => {
-    setWeather((current) => {
-      const next = WEATHER_ORDER[(WEATHER_ORDER.indexOf(current) + 1) % WEATHER_ORDER.length];
-      if (next !== "clear") setChristmas(false);
-      return next;
-    });
-  }, []);
+    const next = WEATHER_ORDER[(WEATHER_ORDER.indexOf(weather) + 1) % WEATHER_ORDER.length];
+    setWeatherMode(next);
+  }, [setWeatherMode, weather]);
   const centerView = useCallback(() => {
     setSelectedId(null);
     setMode("overview");
@@ -837,6 +854,7 @@ function App() {
   useEffect(() => { if (!pomodoroRun) setFloatOpen(false); }, [pomodoroRun]);
   const getClockAnchor = useCallback(() => sceneRef.current?.pomodoroScreen() ?? (!sceneEnabled || sceneFailed ? { x: window.innerWidth / 2, y: window.innerHeight - 24, visible: false } : null), [sceneEnabled, sceneFailed]);
   const getPriestessAnchor = useCallback(() => sceneRef.current?.priestessScreen() ?? null, []);
+  const getWeatherStationAnchor = useCallback(() => sceneRef.current?.weatherStationScreen() ?? null, []);
 
   const toggleAudioRef = useRef<() => Promise<void>>(async () => {});
   const toggleFullscreen = useCallback(() => {
@@ -883,7 +901,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [party, selectedId, showSetup, showCommands, showToday, showPomodoro, pomodoro.prefs.musicSource, pomodoro.setPrefs, openPomodoro, togglePanel, toggleDayNight, toggleChristmas, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
+  }, [party, selectedId, showSetup, showCommands, showToday, showPomodoro, pomodoro.prefs.musicSource, pomodoro.setPrefs, openPomodoro, togglePanel, toggleDayNight, toggleChristmas, cycleWeather, centerView, toggleCinematic, exitCinematic, toggleFullscreen]);
 
   const connectOpenCode = async () => {
     const response = await fetch(`${API}/opencode/start`, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" }, body: "{}" });
@@ -941,16 +959,51 @@ function App() {
   const answerPermission = async (agent: Agent, decision: "once" | "always" | "reject") => {
     if (!agent.permission) return;
     if (decision === "always" && !window.confirm("Always allow this permission for this project? OpenCode will save the rule.")) return;
-    const response = await fetch(`${API}/permissions/${encodeURIComponent(agent.permission.requestId)}/reply`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
-      body: JSON.stringify({ sessionId: agent.sessionId, decision, confirmAlways: decision === "always" }),
-    });
-    if (!response.ok) {
-      const body = await response.json();
-      setError(body.error ?? "Could not respond to permission request");
-    } else {
-      setSelectedId(null);
+    try {
+      const response = await fetch(`${API}/permissions/${encodeURIComponent(agent.permission.requestId)}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
+        body: JSON.stringify({ sessionId: agent.sessionId, decision, confirmAlways: decision === "always" }),
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) setError(body.error ?? "Could not respond to permission request");
+      else setSelectedId(null);
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "Could not respond to permission request");
+    }
+    await loadSnapshot();
+  };
+
+  const answerQuestion = async (agent: Agent, answer: QuestionAnswer) => {
+    if (!agent.question) return;
+    try {
+      const response = await fetch(`${API}/questions/${encodeURIComponent(agent.question.formId)}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
+        body: JSON.stringify({ sessionId: agent.sessionId, answer }),
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) setError(body.error ?? "Could not answer agent question");
+      else setSelectedId(null);
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "Could not answer agent question");
+    }
+    await loadSnapshot();
+  };
+
+  const rejectQuestion = async (agent: Agent) => {
+    if (!agent.question) return;
+    try {
+      const response = await fetch(`${API}/questions/${encodeURIComponent(agent.question.formId)}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
+        body: JSON.stringify({ sessionId: agent.sessionId }),
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) setError(body.error ?? "Could not reject agent question");
+      else setSelectedId(null);
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : "Could not reject agent question");
     }
     await loadSnapshot();
   };
@@ -1121,7 +1174,6 @@ function App() {
             <div className="hud-panel-body inspector-body">
               <p className="inspector-role">{selectedAgent.role}{selectedAgent.model ? ` · ${shortModel(selectedAgent.model)}` : ""}{selectedAgent.harness ? ` · ${HARNESS_LABELS[selectedAgent.harness]}` : ""}</p>
               {selectedAgent.kind === "agent" && <div className={`state-banner tone-${agentActivity(selectedAgent)}`}><span className="state-pulse" />{ACTIVITY_LABEL[agentActivity(selectedAgent)]}{selectedAgent.toolName ? <code>{selectedAgent.toolName}</code> : null}</div>}
-              {selectedAgent.permission && <div className="permission-detail"><span className="inspector-label">OPENCODE PERMISSION REQUEST</span><strong>{selectedAgent.permission.action}</strong>{selectedAgent.permission.message && <p>{selectedAgent.permission.message}</p>}{selectedAgent.permission.resources.length > 0 && <code>{selectedAgent.permission.resources.slice(0, 3).join(", ")}</code>}<div className="permission-actions"><button onClick={() => void answerPermission(selectedAgent, "once")}>Allow once</button><button onClick={() => void answerPermission(selectedAgent, "reject")}>Deny</button><button onClick={() => void answerPermission(selectedAgent, "always")}>Always allow…</button></div></div>}
               <div className="inspector-section"><span className="inspector-label">DETAILS</span>
                 <div className="detail-row"><span>Session</span><code>{selectedAgent.kind === "agent" ? selectedAgent.sessionId.slice(0, 18) : "Ambient NPC"}</code></div>
                 <div className="detail-row"><span>Realm</span><span>{universalMode && selectedAgent.kind === "agent" ? selectedAgent.realmName ?? "Unknown realm" : selectedVillage.name}</span></div>
@@ -1181,7 +1233,7 @@ function App() {
           {clock && <span className={`clock-pill ${clock.phase}`} title="In-game time" aria-label={`In-game time ${clock.label}`}>{clock.phase === "night" ? <MoonStar size={13} /> : <SunMedium size={13} />}<span className="clock-time">{clock.label}</span></span>}
           <button className={`subtle-button toggle-button ${phase === "night" ? "on" : ""}`} onClick={toggleDayNight} aria-pressed={phase === "night"} title={phase === "night" ? "Night: switch to day (N)" : "Day: switch to night (N)"}>{phase === "night" ? <MoonStar size={14} /> : <SunMedium size={14} />}<span>{phase === "night" ? "Night" : "Day"}</span></button>
           <button className={`subtle-button toggle-button ${christmas ? "on" : ""}`} onClick={toggleChristmas} aria-pressed={christmas} title={christmas ? "Christmas on: click to melt the snow (X)" : "Make the village snowy for Christmas (X)"}><Snowflake size={14} /><span>Christmas</span></button>
-          <button className={`subtle-button toggle-button ${weather !== "clear" ? "on" : ""}`} onClick={cycleWeather} aria-pressed={weather !== "clear"} title={`Weather: ${WEATHER_LABEL[weather]}${raining ? " (raining)" : ""}. Click to change (R)`}><CloudRain size={14} /><span>{WEATHER_LABEL[weather]}</span></button>
+          <button className={`subtle-button toggle-button ${weather !== "clear" ? "on" : ""}`} onClick={cycleWeather} aria-pressed={weather !== "clear"} title={`Weather: ${WEATHER_LABEL[weather]}${weather === "live" && realWeather.weather ? ` · ${WEATHER_KIND_LABEL[realWeather.weather.kind]}` : raining ? " (raining)" : ""}. Click to change (R)`}><CloudRain size={14} /><span>{weather === "live" && realWeather.weather ? `Live · ${WEATHER_KIND_LABEL[realWeather.weather.kind]}` : WEATHER_LABEL[weather]}</span></button>
           <span className="top-divider" />
           <button className={`icon-button ${cinematic ? "on" : ""}`} aria-label="Cinematic view" aria-pressed={cinematic} disabled={!sceneReady} title={sceneReady ? "Cinematic view: hides the interface and drifts the camera (V)" : "Cinematic view needs the 3D village"} onClick={toggleCinematic}><Film size={16} /></button>
           <button className="icon-button" aria-label="Center view" title="Center view (C)" onClick={centerView}><LocateFixed size={16} /></button>
@@ -1234,6 +1286,10 @@ function App() {
           musicPlaying={Boolean(isRunning(pomodoroRun) && (pomodoroPhase === "focus" || pomodoro.prefs.musicInBreaks))}
           spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} bubble={chronosBubble} />
       )}
+      {weatherStationOpen && weather === "live" && sceneEnabled && sceneReady && (
+        <WeatherStationFloat location={realWeather.location} weather={realWeather.weather} loading={realWeather.loading} error={realWeather.weatherError}
+          getAnchor={getWeatherStationAnchor} onClose={() => setWeatherStationOpen(false)} />
+      )}
 
       {showSetup && <SettingsWindow initialTab={settingsTab} onClose={() => setShowSetup(false)} sections={{
         general: <>
@@ -1275,7 +1331,20 @@ function App() {
               setSceneEnabled(enabled);
             }} /></label>
             <label className="settings-row"><span><strong>Peaceful mode</strong><small>Prevent attacks from bears, dragons, wolves and raiders. Current attacks end immediately; friendly wildlife still visits.</small></span><input type="checkbox" checked={peaceful} onChange={(event) => setPeaceful(event.target.checked)} /></label>
-            <label className="settings-row"><span><strong>Weather</strong><small>Christmas snow and rain cannot be enabled together.</small></span><select value={weather} onChange={(event) => { const next = event.target.value as WeatherMode; setWeather(next); if (next !== "clear") setChristmas(false); }}>{WEATHER_ORDER.map((mode) => <option key={mode} value={mode}>{WEATHER_LABEL[mode]}</option>)}</select></label>
+            <label className="settings-row"><span><strong>Weather</strong><small>Choose clear skies, showers, or weather at a real location.</small></span><select value={weather} onChange={(event) => setWeatherMode(event.target.value as WeatherMode)}>{WEATHER_ORDER.map((mode) => <option key={mode} value={mode}>{mode === "live" ? "Live weather" : WEATHER_LABEL[mode]}</option>)}</select></label>
+            {weather === "live" && <div className="weather-settings">
+              <div className="weather-location-heading"><strong>{realWeather.location?.name ?? "Choose a location"}</strong><button type="button" className="weather-location-button" onClick={realWeather.useCurrentLocation}><LocateFixed size={13} />Use current location</button></div>
+              <form className="weather-place-form" onSubmit={(event) => { event.preventDefault(); void realWeather.searchLocations(weatherSearch); }}>
+                <label htmlFor="weather-location-search">Or search for a city or region</label>
+                <div className="input-action"><input id="weather-location-search" value={weatherSearch} maxLength={100} onChange={(event) => setWeatherSearch(event.target.value)} placeholder="e.g. Paris, France" /><button type="submit" disabled={realWeather.searching}><Search size={13} />{realWeather.searching ? "Searching" : "Search"}</button></div>
+              </form>
+              {realWeather.locations.length > 0 && <ul className="weather-location-results">{realWeather.locations.map((place) => <li key={`${place.latitude},${place.longitude}`}><button type="button" onClick={() => realWeather.selectLocation(place)}>{place.name}</button></li>)}</ul>}
+              {realWeather.locationError && <p className="weather-status error" role="alert">{realWeather.locationError}</p>}
+              {realWeather.loading && <p className="weather-status" role="status">Checking current weather…</p>}
+              {realWeather.weather && <p className="weather-status" role="status">{WEATHER_KIND_LABEL[realWeather.weather.kind]} · {Math.round(realWeather.weather.temperature)}°C · Wind {Math.round(realWeather.weather.windSpeed)} km/h · Updated {new Date(realWeather.weather.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>}
+              {realWeather.weatherError && <p className="weather-status error" role="alert">{realWeather.weatherError}</p>}
+              <p className="weather-attribution">Live conditions from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>, refreshed every 10 minutes. Location is saved in this browser and sent to Open-Meteo for weather data.</p>
+            </div>}
             <label className="settings-row"><span><strong>Christmas in the village</strong><small>Cover the village in snow and welcome festive visitors.</small></span><input type="checkbox" checked={christmas} onChange={toggleChristmas} /></label>
             <label className="settings-row"><span><strong>Village performance</strong><small>{quality.profile === "auto" ? `Power: ${quality.power === "plugged-in" ? "plugged in" : quality.power === "battery" ? "battery" : "unknown · using Balanced"}` : "Manual profile · saved on this device"}</small></span><select value={quality.profile} onChange={(event) => quality.setProfile(event.target.value as QualityProfile)}>{(Object.keys(QUALITY_LABELS) as QualityProfile[]).map((profile) => <option key={profile} value={profile}>{QUALITY_LABELS[profile]}</option>)}</select></label>
           </div><div className="settings-section"><h4>Characters</h4><UnitSettings previews={sceneEnabled && !sceneFailed} /></div>
@@ -1324,6 +1393,8 @@ function App() {
         onClose={() => setShowToday(false)} onWork={() => setShowWorkBoard(true)} onPullRequests={() => setShowPrs(true)} onCalendar={() => setShowHerald(true)}
         onFocus={() => openPomodoro()} onAgent={follow} />}
       {showCommands && <CommandPalette commands={commands} onClose={() => setShowCommands(false)} />}
+      {selectedAgent && selectedAgent.permission && <PermissionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerPermission} />}
+      {selectedAgent && !selectedAgent.permission && selectedAgent.question && <QuestionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerQuestion} onReject={rejectQuestion} />}
       <CelebrationToasts items={celebrations} onDismiss={(id) => setCelebrations((current) => current.filter((entry) => entry.id !== id))} />
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
       {(loading || (sceneEnabled && !sceneReady && !sceneFailed)) && (

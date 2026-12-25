@@ -59,7 +59,8 @@ import type { GraveRecord } from "./world/graveRecords";
 import type { Announcement, PrDashboard } from "../prTypes";
 import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
-import { Weather, type WeatherMode } from "./world/Weather";
+import { Weather, type WeatherConditions, type WeatherMode } from "./world/Weather";
+import { WeatherStation } from "./world/WeatherStation";
 import { BASE_CAMERA_FOV, clampFirstPersonPitch, FIRST_PERSON_FOV, firstPersonPose } from "./firstPerson";
 import { retainFrameSample, summarizeFrameSamples, type FrameSample } from "./frameStats";
 
@@ -141,6 +142,8 @@ export interface SceneHandle {
   priestessScreen: () => { x: number; y: number; visible: boolean } | null;
   /** Where the floating clock above the church is on the canvas, in CSS pixels; null until the village is built. */
   pomodoroScreen: () => { x: number; y: number; visible: boolean } | null;
+  /** Where the top of the weather station mast projects to on the canvas. */
+  weatherStationScreen: () => { x: number; y: number; visible: boolean } | null;
   /** Starts or stops the cinematic camera. */
   setCinematic: (on: boolean) => void;
   /** The timekeeper rings the bell and says `text`; `tone` colours the sparks. */
@@ -155,8 +158,10 @@ export interface SceneHandle {
   /** Read-only snapshot of the in-game clock. */
   clock: () => { time: number; label: string; phase: Phase; daylight: number };
   setChristmas: (on: boolean) => void;
-  /** Clear skies, constant rain, or random showers. */
+  /** Clear skies, constant rain, random showers, or real-world weather. */
   setWeather: (mode: WeatherMode) => void;
+  /** Applies the current conditions when live weather is selected. */
+  setLiveWeather: (conditions: WeatherConditions | null) => void;
   /** Glides the camera back to the village centre and its default angle. */
   centerView: () => void;
   /** Positions and invariants for tests and diagnostics. */
@@ -219,6 +224,8 @@ export interface SceneCallbacks {
   onHeraldClick?: () => void;
   /** Chronos was clicked: open his Pomodoro conversation. */
   onTimekeeperClick?: () => void;
+  /** The live-weather mast was clicked. */
+  onWeatherStationClick?: () => void;
   /** Chronos has a line to show above the Pomodoro clock; return true when the app displayed it. */
   onTimekeeperSay?: (text: string) => boolean;
   /** A gravestone was clicked: show what happened to the run it remembers. */
@@ -456,7 +463,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   const clickHandlers: Array<(click: { actor: Actor | null; ground: Vec2 | null; entityId: string | null }) => boolean> = [];
   const extraClickables = new Set<THREE.Object3D>();
   let weather: Weather | null = null;
+  let weatherStation: WeatherStation | null = null;
   let weatherMode: WeatherMode = "clear";
+  let liveWeatherConditions: WeatherConditions | null = null;
 
   const now = () => simTime;
 
@@ -528,6 +537,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     get snowy() { return christmasOn; },
     get wetness() { return weather?.wetness ?? 0; },
     get phase() { return dayNight.phase; },
+    get weatherStationVisible() { return weatherStation?.visible ?? false; },
     get underAttack() { return Boolean(ecology?.threat); },
     get cameraPosition() { return { x: camera.position.x, z: camera.position.z }; },
     addUpdater: (updater) => { updaters.push(updater); },
@@ -1552,6 +1562,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       onThunder: (distance) => callbacks.onSound?.("thunder", THREE.MathUtils.clamp(1 - distance / 90, 0.35, 0.9)),
     });
     weather.setMode(weatherMode, simTime);
+    weather.setLiveConditions(liveWeatherConditions);
+    weatherStation = new WeatherStation(ctx, loadModel, () => callbacks.onWeatherStationClick?.());
+    weatherStation.setEnabled(weatherMode === "live");
+    ctx.addUpdater(weatherStation);
     sleigh = new SleighFlight({
       scene, load: loadModel, random, center: () => center, bounds: () => bounds,
       worldHeight: (x, z) => nav.groundAt(x, z, 0), sparks, sound: (cue) => callbacks.onSound?.(cue, 1),
@@ -1814,6 +1828,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     slashes.update(delta);
     atmosphere.rain = weather?.amount ?? 0;
     atmosphere.flash = weather?.flash ?? 0;
+    atmosphere.weatherFog = weather?.fog ?? 0;
+    atmosphere.weatherSnow = weather?.snowfall ?? 0;
+    atmosphere.cloudCover = weather?.cloudCover ?? 0;
     atmosphere.update(raw, dayNight.daylight, dayNight.progress, dayNight.phase, camera, controls.target);
     if (ready) syncLabels();
     labels.update(camera, canvas.clientWidth, canvas.clientHeight);
@@ -1878,6 +1895,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     setWeather: (mode) => {
       weatherMode = mode;
       weather?.setMode(mode, simTime);
+      weatherStation?.setEnabled(mode === "live");
+    },
+    setLiveWeather: (conditions) => {
+      liveWeatherConditions = conditions;
+      weather?.setLiveConditions(conditions);
     },
     centerView: () => {
       deactivateFirstPerson(false);
@@ -1968,6 +1990,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     },
     pomodoroScreen: () => {
       if (!ready || !timekeeper?.headAt(cinematicPoint)) return null;
+      cinematicPoint.project(camera);
+      return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
+    },
+    weatherStationScreen: () => {
+      if (!ready || !weatherStation?.headAt(cinematicPoint)) return null;
       cinematicPoint.project(camera);
       return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
     },

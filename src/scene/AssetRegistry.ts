@@ -3,6 +3,7 @@ import { catalogEntry } from "./unitCatalog";
 import { getOverrides, resolveModel } from "./unitOverrides";
 
 export const VILLAGE_KIT = "/models/kit-medieval-village-kit-ca0b43.glb";
+export const WEATHER_STATION_MODEL = "/models/weather-station-mast-f84278.glb";
 
 const models = {
   king: "/models/fairy-tale-king-ca3943.glb",

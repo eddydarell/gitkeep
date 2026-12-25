@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AGENT_CHAT_LINES, AGENT_TO_VILLAGER_LINES, FAILURE_REACTIONS, GREETING_LINES, NOD_LINES, SUCCESS_REACTIONS,
-  VILLAGER_CHAT_LINES, VILLAGER_TO_AGENT_LINES, chooseSocialAction, conversationLine, greetingLine, isSocialActor,
+  VILLAGER_CHAT_LINES, VILLAGER_TO_AGENT_LINES, WEATHER_STATION_CHAT_LINES, chooseSocialAction, conversationLine, greetingLine, isSocialActor,
   reactionLine,
 } from "../src/scene/world/Social.js";
 import { GREET_SECONDS } from "../src/scene/world/Greetings.js";
@@ -38,6 +38,8 @@ test("conversation lines fit the kinds of characters speaking", () => {
   const villager = actor();
   const agent = actor({ kind: "agent", role: "Coding agent", name: "Orion", state: "working" });
   assert.equal(conversationLine(villager, villager, () => 0), VILLAGER_CHAT_LINES[0]);
+  assert.equal(conversationLine(villager, villager, () => 0, undefined, true), WEATHER_STATION_CHAT_LINES[0]);
+  assert.equal(conversationLine(agent, villager, () => 0, undefined, true), WEATHER_STATION_CHAT_LINES[0]);
   assert.equal(conversationLine(agent, villager, () => 0), AGENT_TO_VILLAGER_LINES[0]);
   assert.equal(conversationLine(villager, agent, () => 0), VILLAGER_TO_AGENT_LINES[0]);
   assert.equal(conversationLine(agent, agent, () => 0), AGENT_CHAT_LINES[0]);

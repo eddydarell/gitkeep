@@ -53,6 +53,29 @@ test("OpenCode reconciliation discovers paginated sessions and matches their own
   assert.deepEqual(result.map((item) => [item.sessionId, item.villageId, item.state]), [["known", "v1", "working"], ["unknown", undefined, "working"]]);
 });
 
+test("OpenCode pending question forms are attached to the waiting agent", async () => {
+  const source = {
+    session: {
+      list: async () => ({ data: [{ id: "session-1", location: { directory: "/one" } }], cursor: {} }),
+      active: async () => ({ "session-1": { type: "running" } }),
+    },
+    permission: { request: { list: async () => ({ data: [] }) } },
+    form: { list: async () => ({ data: [{
+      id: "form-1",
+      sessionID: "session-1",
+      title: "May I update the deployment?",
+      fields: [{ key: "decision", type: "string", title: "Choose", options: [{ value: "yes", label: "Approve" }, { value: "no", label: "Reject" }] }],
+    }] }) },
+  };
+  const result = await reconcileUniversal([], () => ({ villageId: "v1" }), source as never);
+  assert.equal(result[0].state, "attention");
+  assert.equal(result[0].question?.formId, "form-1");
+  assert.equal(result[0].question?.title, "May I update the deployment?");
+  assert.deepEqual(result[0].question?.fields.map(({ key, type, title, options }) => [key, type, title, options?.map(({ value, label }) => [value, label])]), [
+    ["decision", "string", "Choose", [["yes", "Approve"], ["no", "Reject"]]],
+  ]);
+});
+
 test("enabled harness discovers unregistered sessions only when requested", async () => {
   const sessions: HarnessSession[] = [
     { harness: "codex", sessionId: "known", cwd: "/one/work", state: "working", lastActivityAt: 1 },

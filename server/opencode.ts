@@ -1,6 +1,6 @@
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import type { Agent, OpenCodeModelOption, SetupStatus, Village } from "../src/types.js";
+import type { Agent, AgentQuestionField, OpenCodeModelOption, SetupStatus, Village } from "../src/types.js";
 import { reconciledAgentState } from "./privacy.js";
 import { parseModel, parseTokens } from "./events.js";
 import type { Price } from "./usage.js";
@@ -15,6 +15,50 @@ function record(value: unknown): Dynamic {
 
 function str(value: unknown, fallback = "") {
   return typeof value === "string" ? value : fallback;
+}
+
+function questionField(value: unknown): AgentQuestionField | null {
+  const field = record(value);
+  const key = str(field.key).slice(0, 100);
+  const type = str(field.type);
+  if (!key || field.hidden === true || !["string", "number", "integer", "boolean", "multiselect", "external"].includes(type)) return null;
+  const options = Array.isArray(field.options) ? field.options.flatMap((entry) => {
+    const option = record(entry);
+    const optionValue = str(option.value).slice(0, 500);
+    const label = str(option.label).slice(0, 200);
+    return optionValue && label ? [{ value: optionValue, label, description: str(option.description).slice(0, 500) || undefined }] : [];
+  }).slice(0, 100) : undefined;
+  const defaultValue = field.default;
+  const safeDefault = typeof defaultValue === "string" ? defaultValue.slice(0, 10_000)
+    : typeof defaultValue === "number" && Number.isFinite(defaultValue) ? defaultValue
+    : typeof defaultValue === "boolean" ? defaultValue
+    : Array.isArray(defaultValue) && defaultValue.every((item) => typeof item === "string") ? defaultValue.slice(0, 100).map((item) => item.slice(0, 500))
+    : undefined;
+  const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  let url: string | undefined;
+  if (type === "external") {
+    try {
+      const parsed = new URL(str(field.url));
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") url = parsed.href.slice(0, 2000);
+    } catch { /* Omit invalid external links. */ }
+  }
+  return {
+    key,
+    type: type as AgentQuestionField["type"],
+    title: str(field.title).slice(0, 200) || undefined,
+    description: str(field.description).slice(0, 2000) || undefined,
+    required: typeof field.required === "boolean" ? field.required : undefined,
+    placeholder: str(field.placeholder).slice(0, 200) || undefined,
+    format: ["email", "uri", "date", "date-time"].includes(str(field.format)) ? field.format as AgentQuestionField["format"] : undefined,
+    minimum: finite(field.minimum),
+    maximum: finite(field.maximum),
+    minLength: finite(field.minLength),
+    maxLength: finite(field.maxLength),
+    options,
+    custom: typeof field.custom === "boolean" ? field.custom : undefined,
+    default: safeDefault,
+    url,
+  };
 }
 
 export async function discoverOpenCode(): Promise<SetupStatus> {
@@ -56,13 +100,17 @@ async function reconcileSessions(directory: string | undefined, previousAgents: 
       source.session.list({ directory, limit: 200 }),
       source.session.active().catch(() => null),
       source.permission.request.list().catch(() => []),
-      Promise.resolve().then(() => source.form.list()).catch(() => null),
+      Promise.resolve().then(() => source.form.list({ location: directory ? { directory } : undefined })).catch(() => null),
     ]);
-    const askingSessions = new Set<string>();
+    const questions = new Map<string, { formId: string; title: string; fields: AgentQuestionField[] }>();
     const formList = record(pendingForms).data;
     (Array.isArray(formList) ? formList : []).forEach((item) => {
-      const sessionID = str(record(item).sessionID);
-      if (sessionID) askingSessions.add(sessionID);
+      const form = record(item);
+      const sessionID = str(form.sessionID);
+      const formId = str(form.id);
+      if (!sessionID || !formId || questions.has(sessionID)) return;
+      const fields = Array.isArray(form.fields) ? form.fields.map(questionField).filter((field): field is AgentQuestionField => field !== null).slice(0, 30) : [];
+      questions.set(sessionID, { formId, title: str(form.title).slice(0, 200) || "Agent question", fields });
     });
     const list = Array.isArray(response.data) ? [...response.data] : [];
     if (!directory) {
@@ -89,9 +137,10 @@ async function reconcileSessions(directory: string | undefined, previousAgents: 
       const realm = match(sessionDirectory);
       const id = str(session.id, `unknown-${index}`);
       const permissionRequest = pending.get(id);
+      const question = questions.get(id);
       const state = reconciledAgentState(
         activeSessions === null ? undefined : record(active[id]).type === "running",
-        Boolean(permissionRequest) || askingSessions.has(id),
+        Boolean(permissionRequest || question),
         previousAgents.find((agent) => agent.sessionId === id)?.state,
       );
       const tokens = record(session.tokens);
@@ -121,6 +170,7 @@ async function reconcileSessions(directory: string | undefined, previousAgents: 
           resources: Array.isArray(permissionRequest.resources) ? permissionRequest.resources.map((resource) => str(resource)).slice(0, 10) : [],
           message: str(permissionRequest.message) || undefined,
         } : undefined,
+        question,
       };
     });
   } catch {
@@ -201,6 +251,20 @@ export async function replyToPermission(sessionID: string, requestID: string, de
     throw new Error("Permission request is no longer pending");
   }
   return client.permission.reply({ sessionID, requestID, decision });
+}
+
+export async function replyToForm(sessionID: string, formID: string, answer: Record<string, string | number | boolean | string[]>) {
+  if (!client) throw new Error("OpenCode is not connected");
+  const forms = await client.form.list();
+  if (!forms.data.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
+  return client.session.form.reply({ sessionID, formID, answer });
+}
+
+export async function cancelOpenCodeForm(sessionID: string, formID: string) {
+  if (!client) throw new Error("OpenCode is not connected");
+  const forms = await client.form.list();
+  if (!forms.data.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
+  return client.session.form.cancel({ sessionID, formID, message: "Rejected by user" });
 }
 
 /** Reads per-million-token prices from OpenCode's model list, keyed by provider/model. */

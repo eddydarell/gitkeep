@@ -37,6 +37,30 @@ export interface OpenCodeModelOption {
   name: string;
 }
 
+export interface AgentQuestionField {
+  key: string;
+  type: "string" | "number" | "integer" | "boolean" | "multiselect" | "external";
+  title?: string;
+  description?: string;
+  required?: boolean;
+  placeholder?: string;
+  format?: "email" | "uri" | "date" | "date-time";
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  options?: Array<{ value: string; label: string; description?: string }>;
+  custom?: boolean;
+  default?: string | number | boolean | string[];
+  url?: string;
+}
+
+export interface AgentQuestion {
+  formId: string;
+  title: string;
+  fields: AgentQuestionField[];
+}
+
 export interface GitRemote {
   name: string;
   url: string;
@@ -109,6 +133,7 @@ export interface Agent {
     resources: string[];
     message?: string;
   };
+  question?: AgentQuestion;
   kind: EntityKind;
   color: string;
   routine?: string;

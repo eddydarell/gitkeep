@@ -26,4 +26,4 @@ export function createOpenCodeHarness(): Harness {
   };
 }
 
-export { discoverOpenCode, startOpenCode, reconcileVillage, subscribeEvents, createOpenCodeSession, promptOpenCodeSession, replyToPermission, loadModelPrices } from "../opencode.js";
+export { discoverOpenCode, startOpenCode, reconcileVillage, subscribeEvents, createOpenCodeSession, promptOpenCodeSession, replyToPermission, replyToForm, cancelOpenCodeForm, loadModelPrices } from "../opencode.js";

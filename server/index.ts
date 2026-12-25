@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { platform } from "node:os";
 import type { Agent, ChronicleEntry, GitCommit, HarnessId, HarnessInfo, GitHubIssue, GitHubProject, GitHubProjectItem, SetupStatus, Village, Worktree } from "../src/types.js";
 import { addChronicle, readStore, snapshot, updateStore, villageIdForPath } from "./store.js";
-import { createOpenCodeSession, discoverOpenCode, exportOpenCodeMessages, listOpenCodeModels, loadModelPrices, promptOpenCodeSession, reconcileVillage, reconcileUniversal, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
+import { cancelOpenCodeForm, createOpenCodeSession, discoverOpenCode, exportOpenCodeMessages, listOpenCodeModels, loadModelPrices, promptOpenCodeSession, reconcileVillage, reconcileUniversal, replyToForm, replyToPermission, startOpenCode, subscribeEvents } from "./opencode.js";
 import { extractFailureContext, type FailureContext } from "./failure-context.js";
 import { matchVillageDirectory, registry, type VillageDirectory } from "./harness/registry.js";
 import { safeEventSummary, safeLogContent, safeToolName, stateForEvent } from "./privacy.js";
@@ -91,7 +91,8 @@ app.use((req, res, next) => {
     || path === "/api/ollama/models"
     || path === "/api/opencode/models"
     || /^\/api\/repositories\/[^/]+\/models$/.test(path)
-    || path.startsWith("/api/permissions/");
+    || path.startsWith("/api/permissions/")
+    || path.startsWith("/api/questions/");
   if (!accountRequest) return next();
   return res.status(503).json({ error: "Switch to a live village to use connected accounts." });
 });
@@ -375,6 +376,7 @@ async function handleOpenCodeEvent(input: unknown) {
       activity: complete ? "idle" : info.activity ?? agent.activity,
       toolName: complete ? undefined : info.activity !== undefined ? info.toolName : agent.toolName,
       permission: state === null || state === "attention" ? agent.permission : undefined,
+      question: state === null || state === "attention" ? agent.question : undefined,
       model: info.model ?? agent.model,
       parentSessionId: info.parentSessionId ?? agent.parentSessionId,
       role: info.role && agent.role === "Coding agent" ? info.role : agent.role,
@@ -1023,6 +1025,49 @@ app.post("/api/permissions/:requestId/reply", async (req, res) => {
     res.json({ ok: true });
   } catch (error) {
     res.status(409).json({ error: error instanceof Error ? error.message : "Could not respond to permission request" });
+  }
+});
+
+function parseFormAnswer(value: unknown): Record<string, string | number | boolean | string[]> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const answer: Record<string, string | number | boolean | string[]> = {};
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > 30) return null;
+  for (const [key, item] of entries) {
+    if (!key || key.length > 100) return null;
+    if (typeof item === "string" && item.length <= 10_000) answer[key] = item;
+    else if (typeof item === "number" && Number.isFinite(item)) answer[key] = item;
+    else if (typeof item === "boolean") answer[key] = item;
+    else if (Array.isArray(item) && item.length <= 100 && item.every((entry) => typeof entry === "string" && entry.length <= 500)) answer[key] = item as string[];
+    else return null;
+  }
+  return answer;
+}
+
+app.post("/api/questions/:formId/reply", async (req, res) => {
+  const sessionID = typeof req.body?.sessionId === "string" ? req.body.sessionId : "";
+  const answer = parseFormAnswer(req.body?.answer);
+  if (!sessionID || !answer) return res.status(400).json({ error: "Invalid question response" });
+  try {
+    await replyToForm(sessionID, req.params.formId, answer);
+    await updateAllVillages();
+    await pushSnapshot();
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : "Could not answer question" });
+  }
+});
+
+app.post("/api/questions/:formId/reject", async (req, res) => {
+  const sessionID = typeof req.body?.sessionId === "string" ? req.body.sessionId : "";
+  if (!sessionID) return res.status(400).json({ error: "Invalid question response" });
+  try {
+    await cancelOpenCodeForm(sessionID, req.params.formId);
+    await updateAllVillages();
+    await pushSnapshot();
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : "Could not reject question" });
   }
 });
 

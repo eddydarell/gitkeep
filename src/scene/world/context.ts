@@ -74,6 +74,7 @@ export interface WorldContext {
   readonly raining: boolean;
   /** Whether the village is in its snowy Christmas season. */
   readonly snowy: boolean;
+  readonly weatherStationVisible?: boolean;
   /** 0 to 1: how wet the ground still is (puddles linger after the rain). */
   readonly wetness: number;
   readonly phase: "day" | "night";
