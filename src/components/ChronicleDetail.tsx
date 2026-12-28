@@ -1,6 +1,8 @@
 import { History, MousePointer2, X } from "lucide-react";
+import { useRef } from "react";
 import { formatChronicleContent } from "../chronicle";
 import type { ChronicleEntry } from "../types";
+import { useModalFocus } from "../useModalFocus";
 
 interface ChronicleDetailProps {
   entry: ChronicleEntry;
@@ -10,9 +12,11 @@ interface ChronicleDetailProps {
 }
 
 export function ChronicleDetail({ entry, realmName, onClose, onFollow }: ChronicleDetailProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal chronicle-detail-modal" role="dialog" aria-modal="true" aria-labelledby="chronicle-detail-heading">
+        <section ref={dialog} className="quest-modal chronicle-detail-modal" role="dialog" aria-modal="true" aria-labelledby="chronicle-detail-heading">
         <header className="quest-header">
           <div className="quest-emblem"><History size={20} /></div>
           <div className="quest-header-title">

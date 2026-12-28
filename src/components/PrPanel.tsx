@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, LoaderCircle, RefreshCw, Star, X } from "lucide-react";
 import type { PrDashboard, PrDeployment, PrItem } from "../prTypes";
 import { activitySummaryText, parseSeenPrs, prHighlight, prSeenKey, prSeenStorageKey, type SeenPrs } from "../prSeen";
 import { closedStateLabel, deploymentStages, evidenceUrl, PR_TABS, relativeTime, statusChips, tabCounts, tabItems, type PrTab } from "../starGirlLogic";
 import { PrDetailView } from "./PrDetailView";
 import "./PrPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface PrPanelProps {
   dashboard: PrDashboard | null;
@@ -199,6 +200,8 @@ function RepositoryScope({ onRefresh }: { onRefresh: () => Promise<void> }) {
 }
 
 export function PrPanel({ dashboard, demo, resetVersion = 0, onClose, onRefresh }: PrPanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [tab, setTab] = useState<PrTab>("needs");
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<PrItem | null>(null);
@@ -270,7 +273,7 @@ export function PrPanel({ dashboard, demo, resetVersion = 0, onClose, onRefresh 
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="pr-heading">
+      <section ref={dialog} className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="pr-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Star size={20} /></div>
           <div className="quest-header-title">

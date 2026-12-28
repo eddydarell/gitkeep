@@ -3,6 +3,7 @@ import { AlertTriangle, Laptop, Loader2, Music2, Pause, Play, Search, SkipBack, 
 import { formatTime, smallestArt, spotifyApi, type SpotifyDevice, type SpotifyTrack } from "../spotify";
 import type { SpotifyHook } from "../useSpotify";
 import "./SpotifyPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface SpotifyPanelProps {
   spotify: SpotifyHook;
@@ -16,6 +17,8 @@ function DeviceIcon({ type }: { type: string }) {
 }
 
 export function SpotifyPanel({ spotify, onClose }: SpotifyPanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const { status, playback, devices, localDeviceId, busy, error, playerError, enableLocalPlayer, refresh, control } = spotify;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SpotifyTrack[] | null>(null);
@@ -74,7 +77,7 @@ export function SpotifyPanel({ spotify, onClose }: SpotifyPanelProps) {
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal spotify-modal" role="dialog" aria-modal="true" aria-labelledby="spotify-heading">
+      <section ref={dialog} className="quest-modal spotify-modal" role="dialog" aria-modal="true" aria-labelledby="spotify-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Music2 size={20} /></div>
           <div className="quest-header-title">

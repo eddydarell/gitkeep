@@ -9,6 +9,7 @@ import type { DeploymentEnvironment } from "./github/pr/model.js";
 import type { PrActivityData } from "./github/pr/activity.js";
 import type { SignalSeenData } from "../src/signalTypes.js";
 import { pickSyncedSettings } from "../src/syncedSettings.js";
+import { retainChronicle } from "../src/chronicle.js";
 
 interface StoreData {
   mode: "demo" | "live";
@@ -125,7 +126,8 @@ export async function updateStore(mutator: (current: StoreData) => void) {
 
 export async function addChronicle(entry: ChronicleEntry) {
   await updateStore((current) => {
-    current.chronicle.unshift(entry);
+    const savedEntry = current.settings["gitkeep-chronicle-content"] === "off" ? { ...entry, content: undefined } : entry;
+    current.chronicle.unshift(savedEntry);
     current.queuedAnimations.push({
       id: entry.id,
       villageId: entry.villageId,
@@ -134,6 +136,7 @@ export async function addChronicle(entry: ChronicleEntry) {
       at: entry.at,
     });
     if (current.queuedAnimations.length > 200) current.queuedAnimations.splice(0, current.queuedAnimations.length - 200);
+    current.chronicle = retainChronicle(current.chronicle, current.settings["gitkeep-chronicle-retention-days"]);
   });
 }
 

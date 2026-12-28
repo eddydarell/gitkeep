@@ -1,10 +1,11 @@
 import { Award, Crown, Lock, Medal, Trophy, X } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { MAX_LEVEL, upcomingUnlocks, unlocksUpTo, xpForLevel, type LevelInfo } from "../progression";
 import type { StatsPayload } from "../stats";
 import { TIERS, type TrophyStatus, type TrophyTier } from "../trophies";
 import type { Celebration } from "../stats";
 import "./TrophyPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -26,6 +27,8 @@ interface TrophyPanelProps {
 }
 
 export function TrophyPanel({ stats, realmId, realmName, onClose }: TrophyPanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const realm = stats?.realms[realmId];
   const info: LevelInfo = realm ?? { level: 1, xpInto: 0, xpNeeded: xpForLevel(2), progress: 0, maxed: false };
   const groups = useMemo(() => {
@@ -38,7 +41,7 @@ export function TrophyPanel({ stats, realmId, realmName, onClose }: TrophyPanelP
   const unlocked = unlocksUpTo(info.level);
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="trophy-modal" role="dialog" aria-modal="true" aria-labelledby="trophy-heading">
+      <section ref={dialog} className="trophy-modal" role="dialog" aria-modal="true" aria-labelledby="trophy-heading">
         <header className="trophy-header">
           <div className="quest-emblem"><Trophy size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">THE KEEP’S ACHIEVEMENTS</span><h2 id="trophy-heading">Trophies</h2><small>{earned} of {stats?.trophies.length ?? 0} trophies earned</small></div>

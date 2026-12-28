@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SessionRecord } from "../pomodoro";
 import { chronosReply } from "../chronosChat";
 import "./ChronosChat.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface Message { id: number; speaker: "chronos" | "you"; text: string }
 
@@ -23,12 +24,8 @@ export function ChronosChat({ sessions, loaded, onClose, onOpenHistory, onOpenRe
   const [question, setQuestion] = useState("");
   const nextId = useRef(1);
   const messagesEnd = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
   const ask = (value: string) => {
@@ -42,7 +39,7 @@ export function ChronosChat({ sessions, loaded, onClose, onOpenHistory, onOpenRe
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal chronos-chat" role="dialog" aria-modal="true" aria-labelledby="chronos-heading">
+      <section ref={dialog} className="quest-modal chronos-chat" role="dialog" aria-modal="true" aria-labelledby="chronos-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Clock3 size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">KEEPER OF THE CLOCK</span><h2 id="chronos-heading">Chronos</h2><small>{loaded ? `${sessions.length} saved sessions in the chronicle` : "Reading the chronicle…"}</small></div>

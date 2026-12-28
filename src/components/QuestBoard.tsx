@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BookOpen, ExternalLink, GitBranch, LoaderCircle, Search, X } from "lucide-react";
 import type { Agent, GitHubIssue, GitHubProject, GitHubProjectItem, OpenCodeModelOption, Village, Worktree } from "../types";
 import {
@@ -9,6 +9,7 @@ import {
   activeQuestAgents, canonicalQuestStatus, groupByQuestStatus, IN_PROGRESS_STATUS, isInProgressStatus, issueStatusMap,
   matchesQuestSearch, NO_PROJECT_STATUS, questStatusTone,
 } from "../questBoard";
+import { useModalFocus } from "../useModalFocus";
 
 interface QuestBoardProps {
   village: Village;
@@ -35,6 +36,8 @@ function projectItemMatchesIssue(item: GitHubProjectItem, issueNumber: number, r
 }
 
 export function QuestBoard({ village, agents = [], onClose, onDispatch, playQuestSound }: QuestBoardProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [data, setData] = useState<GitHubPayload | null>(null);
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<GitHubIssue | null>(null);
@@ -258,7 +261,7 @@ export function QuestBoard({ village, agents = [], onClose, onDispatch, playQues
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal" role="dialog" aria-modal="true" aria-labelledby="quest-heading">
+      <section ref={dialog} className="quest-modal" role="dialog" aria-modal="true" aria-labelledby="quest-heading">
         <header className="quest-header">
           <div className="quest-emblem"><BookOpen size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">THE GUILD’S NOTICEBOARD</span><h2 id="quest-heading">Quest Board</h2><small>{data?.repository ?? village.name}</small></div>

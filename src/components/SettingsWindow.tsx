@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Boxes, Plug, Settings2, Timer, Volume2, X } from "lucide-react";
 import "./SettingsWindow.css";
+import { useModalFocus } from "../useModalFocus";
 
 export type SettingsTab = "general" | "village" | "pomodoro" | "audio" | "integrations";
 const TABS = [
@@ -15,23 +16,10 @@ export function SettingsWindow({ sections, onClose, initialTab = "general" }: { 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabs = useRef<HTMLButtonElement[]>([]);
   const dialog = useRef<HTMLElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  useModalFocus(dialog, onClose, `#settings-tab-${initialTab}`);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    tabs.current[0]?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.stopPropagation(); closeRef.current(); return; }
-      if (event.key !== "Tab" || !dialog.current) return;
-      const focusable = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]')].filter((node) => node.getClientRects().length > 0);
-      if (!focusable.length) return;
-      const first = focusable[0]; const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => { window.removeEventListener("keydown", onKey, true); previous?.focus(); };
-  }, []);
+    tabs.current[TABS.findIndex((item) => item.id === tab)]?.focus();
+  }, [tab]);
   return <div className="modal-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialog} className="settings-window" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <header className="settings-header">

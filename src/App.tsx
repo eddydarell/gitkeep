@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity as ActivityIcon, AlertTriangle, Archive, ArrowUpRight, BookOpen, Brain, Check, ChevronDown, ClipboardList, Cog,
@@ -8,57 +8,59 @@ import {
   Music2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { mountVillageScene, type Phase, type SceneHandle, type SceneMode, type ThreatKind, type WeatherMode, type WildlifeTrigger } from "./scene/VillageScene";
-import { GitTreePanel } from "./components/GitTreePanel";
+import type { Phase, SceneHandle, SceneMode, ThreatKind, WeatherMode, WildlifeTrigger } from "./scene/VillageScene";
+import "./components/CommandPalette.css";
+import "./components/TodayPanel.css";
 import { CelebrationToasts, TrophyPanel } from "./components/TrophyPanel";
 import { Trophy as TrophyIcon } from "lucide-react";
 import { fetchStats, reportSceneEvent, type Celebration, type StatsMessage, type StatsPayload } from "./stats";
-import { BalladPanel } from "./components/BalladPanel";
-import { SpotifyPanel } from "./components/SpotifyPanel";
-import { AlbumPreview } from "./components/AlbumPreview";
-import { WeatherStationFloat } from "./components/WeatherStationFloat";
 import { useSpotify } from "./useSpotify";
 import { useLyrics } from "./useLyrics";
 import { usePomodoroSpotify } from "./usePomodoroSpotify";
 import { demoBallad, fetchBallad, markBalladPerformed } from "./ballad";
-import { QuestBoard } from "./components/QuestBoard";
-import { PrPanel } from "./components/PrPanel";
 import { usePrDashboard } from "./usePrDashboard";
 import { prSeenStorageKey } from "./prSeen";
 import { useSignals } from "./useSignals";
 import { useIntegrations } from "./useIntegrations";
-import { WorkBoard, Connector } from "./components/WorkBoard";
-import { ConnectorGuide } from "./components/ConnectorGuide";
-import { SettingsWindow, type SettingsTab } from "./components/SettingsWindow";
-import { IntegrationSettings } from "./components/IntegrationSettings";
-import { HeraldPanel } from "./components/HeraldPanel";
-import { PomodoroSettings } from "./components/PomodoroSettings";
-import { AudioTab } from "./components/PomodoroTabs";
+import type { SettingsTab } from "./components/SettingsWindow";
 import { actionableSignals } from "./signalTypes";
 import { HudPanel } from "./components/HudPanel";
 import { PomodoroLauncher } from "./components/PomodoroLauncher";
-import { PomodoroPanel } from "./components/PomodoroPanel";
 import type { PomodoroTabId } from "./components/PomodoroPanel";
-import { ChronosChat } from "./components/ChronosChat";
 import { PomodoroFloat } from "./components/PomodoroFloat";
-import { GravePanel } from "./components/GravePanel";
-import { ChronicleDetail } from "./components/ChronicleDetail";
-import { CommandPalette } from "./components/CommandPalette";
-import "./components/CommandPalette.css";
-import { TodayPanel } from "./components/TodayPanel";
-import "./components/TodayPanel.css";
+const GitTreePanel = lazy(() => import("./components/GitTreePanel").then((module) => ({ default: module.GitTreePanel })));
+const BalladPanel = lazy(() => import("./components/BalladPanel").then((module) => ({ default: module.BalladPanel })));
+const SpotifyPanel = lazy(() => import("./components/SpotifyPanel").then((module) => ({ default: module.SpotifyPanel })));
+const AlbumPreview = lazy(() => import("./components/AlbumPreview").then((module) => ({ default: module.AlbumPreview })));
+const WeatherStationFloat = lazy(() => import("./components/WeatherStationFloat").then((module) => ({ default: module.WeatherStationFloat })));
+const QuestBoard = lazy(() => import("./components/QuestBoard").then((module) => ({ default: module.QuestBoard })));
+const PrPanel = lazy(() => import("./components/PrPanel").then((module) => ({ default: module.PrPanel })));
+const WorkBoard = lazy(() => import("./components/WorkBoard").then((module) => ({ default: module.WorkBoard })));
+const Connector = lazy(() => import("./components/WorkBoard").then((module) => ({ default: module.Connector })));
+const ConnectorGuide = lazy(() => import("./components/ConnectorGuide").then((module) => ({ default: module.ConnectorGuide })));
+const SettingsWindow = lazy(() => import("./components/SettingsWindow").then((module) => ({ default: module.SettingsWindow })));
+const IntegrationSettings = lazy(() => import("./components/IntegrationSettings").then((module) => ({ default: module.IntegrationSettings })));
+const HeraldPanel = lazy(() => import("./components/HeraldPanel").then((module) => ({ default: module.HeraldPanel })));
+const PomodoroSettings = lazy(() => import("./components/PomodoroSettings").then((module) => ({ default: module.PomodoroSettings })));
+const AudioTab = lazy(() => import("./components/PomodoroTabs").then((module) => ({ default: module.AudioTab })));
+const PomodoroPanel = lazy(() => import("./components/PomodoroPanel").then((module) => ({ default: module.PomodoroPanel })));
+const ChronosChat = lazy(() => import("./components/ChronosChat").then((module) => ({ default: module.ChronosChat })));
+const GravePanel = lazy(() => import("./components/GravePanel").then((module) => ({ default: module.GravePanel })));
+const ChronicleDetail = lazy(() => import("./components/ChronicleDetail").then((module) => ({ default: module.ChronicleDetail })));
+const CommandPalette = lazy(() => import("./components/CommandPalette").then((module) => ({ default: module.CommandPalette })));
+const TodayPanel = lazy(() => import("./components/TodayPanel").then((module) => ({ default: module.TodayPanel })));
+const AttributionsModal = lazy(() => import("./components/AttributionsModal").then((module) => ({ default: module.AttributionsModal })));
+const UnitSettings = lazy(() => import("./components/UnitSettings").then((module) => ({ default: module.UnitSettings })));
+const QuestDefaultsSettings = lazy(() => import("./components/QuestDefaultsSettings").then((module) => ({ default: module.QuestDefaultsSettings })));
+const HarnessSettings = lazy(() => import("./components/HarnessSettings").then((module) => ({ default: module.HarnessSettings })));
+const OllamaSettings = lazy(() => import("./components/OllamaSettings").then((module) => ({ default: module.OllamaSettings })));
 import type { Command } from "./commandPalette";
 import type { GraveRecord } from "./scene/world/graveRecords";
 import { usePomodoro } from "./usePomodoro";
 import { usePomodoroMusic } from "./usePomodoroMusic";
 import { cycleMusicPreset, KIND_LABEL, currentStep, formatClock, isRunning, remainingMs, type Announcement, type PomodoroPhase, type PomodoroRun } from "./pomodoro";
 import type { StartOptions } from "./usePomodoro";
-import { AttributionsModal } from "./components/AttributionsModal";
-import { UnitSettings } from "./components/UnitSettings";
-import { QuestDefaultsSettings } from "./components/QuestDefaultsSettings";
 import { HARNESS_LABELS } from "./harness";
-import { HarnessSettings } from "./components/HarnessSettings";
-import { OllamaSettings } from "./components/OllamaSettings";
 import { Heart as HeartIcon } from "lucide-react";
 import { CostPanel } from "./components/CostPanel";
 import { PermissionDialog } from "./components/PermissionDialog";
@@ -331,8 +333,49 @@ function App() {
   const [wildlifeEncounterStatus, setWildlifeEncounterStatus] = useState("");
   const lastSoundEvent = useRef<string | null>(null);
   const [facts, setFacts] = useState<RepoFacts | null>(null);
+  const [chronicleContentEnabled, setChronicleContentEnabled] = useState(() => window.localStorage.getItem("gitkeep-chronicle-content") !== "off");
+  const [chronicleRetentionDays, setChronicleRetentionDays] = useState(() => window.localStorage.getItem("gitkeep-chronicle-retention-days") ?? "unlimited");
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyError, setPrivacyError] = useState("");
   const chatterRef = useRef<ChatterInput | null>(null);
   const lastChatter = useRef<string | undefined>(undefined);
+
+  const savePrivacySetting = async (key: "gitkeep-chronicle-content" | "gitkeep-chronicle-retention-days", value: string) => {
+    setPrivacySaving(true);
+    setPrivacyError("");
+    try {
+      const response = await fetch(`${API}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Gitkeep-Request": "1" },
+        body: JSON.stringify({ settings: { [key]: value } }),
+      });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "Could not save privacy setting");
+      window.localStorage.setItem(key, value);
+      if (key === "gitkeep-chronicle-content") setChronicleContentEnabled(value !== "off");
+      else setChronicleRetentionDays(value);
+    } catch (error) {
+      setPrivacyError(error instanceof Error ? error.message : "Could not save privacy setting");
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
+
+  const clearChronicle = async () => {
+    if (!window.confirm("Permanently delete all saved Chronicle activity? This cannot be undone.")) return;
+    setPrivacySaving(true);
+    setPrivacyError("");
+    try {
+      const response = await fetch(`${API}/chronicle/clear`, { method: "POST", headers: { "X-Gitkeep-Request": "1" } });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "Could not clear Chronicle history");
+      await loadSnapshot();
+    } catch (error) {
+      setPrivacyError(error instanceof Error ? error.message : "Could not clear Chronicle history");
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
 
   useEffect(() => {
     void fetch(`${API}/ballad-settings`).then((response) => response.json()).then((body) => setBalladModel(body.model ?? undefined)).catch(() => undefined);
@@ -606,9 +649,14 @@ function App() {
 
   useEffect(() => {
     if (!sceneEnabled || !canvasRef.current || !labelsRef.current) return;
-    let scene: SceneHandle;
-    try {
-      scene = mountVillageScene(canvasRef.current, labelsRef.current, {
+    const canvas = canvasRef.current;
+    const labels = labelsRef.current;
+    let disposed = false;
+    let scene: SceneHandle | null = null;
+    let observer: ResizeObserver | null = null;
+    void import("./scene/VillageScene").then(({ mountVillageScene }) => {
+      if (disposed) return;
+      const mounted = mountVillageScene(canvas, labels, {
       onSelect: (id) => {
         if (id === "quest-board") {
           if (selectedVillageRef.current.demo) setError("Add or select a live repository to open its Quest Board.");
@@ -677,20 +725,21 @@ function App() {
       onReady: () => setSceneReady(true),
       onSceneEvent: (kind) => { if (!selectedVillageRef.current.demo) reportSceneEvent(kind, selectedVillageRef.current.id); },
       });
+      scene = mounted;
+      sceneRef.current = mounted;
       setSceneFailed(false);
-    } catch {
-      setSceneFailed(true);
-      return;
-    }
-    sceneRef.current = scene;
-    if (import.meta.env.DEV) (window as unknown as { __gitkeep?: SceneHandle }).__gitkeep = scene;
-    const observer = new ResizeObserver(() => scene.resize());
-    observer.observe(canvasRef.current);
-    scene.resize();
+      if (import.meta.env.DEV) (window as unknown as { __gitkeep?: SceneHandle }).__gitkeep = mounted;
+      observer = new ResizeObserver(() => mounted.resize());
+      observer.observe(canvas);
+      mounted.resize();
+    }).catch(() => {
+      if (!disposed) setSceneFailed(true);
+    });
     return () => {
-      observer.disconnect();
-      scene.dispose();
-      sceneRef.current = null;
+      disposed = true;
+      observer?.disconnect();
+      scene?.dispose();
+      if (sceneRef.current === scene) sceneRef.current = null;
     };
   }, [sceneEnabled]);
 
@@ -1288,11 +1337,11 @@ function App() {
           spotify={spotify} onOpenSpotify={() => setShowSpotify(true)} bubble={chronosBubble} />
       )}
       {weatherStationOpen && weather === "live" && sceneEnabled && sceneReady && (
-        <WeatherStationFloat location={realWeather.location} weather={realWeather.weather} loading={realWeather.loading} error={realWeather.weatherError}
-          getAnchor={getWeatherStationAnchor} onClose={() => setWeatherStationOpen(false)} />
+        <Suspense fallback={null}><WeatherStationFloat location={realWeather.location} weather={realWeather.weather} loading={realWeather.loading} error={realWeather.weatherError}
+          getAnchor={getWeatherStationAnchor} onClose={() => setWeatherStationOpen(false)} /></Suspense>
       )}
 
-      {showSetup && <SettingsWindow initialTab={settingsTab} onClose={() => setShowSetup(false)} sections={{
+      {showSetup && <Suspense fallback={<div className="modal-backdrop" role="status">Opening settings…</div>}><SettingsWindow initialTab={settingsTab} onClose={() => setShowSetup(false)} sections={{
         general: <>
           <h3>General</h3><p className="settings-intro">The essentials for your local Gitkeep experience.</p>
           <div className="settings-section"><h4>Demo workspace</h4>
@@ -1306,6 +1355,18 @@ function App() {
               if (!response.ok) { const body = await response.json(); setError(body.error ?? "Could not update notification setting"); }
               await loadSnapshot();
             }} /></label>
+          </div>
+          <div className="settings-section"><h4>Privacy &amp; history</h4>
+            <label className="settings-row"><span><strong>Save agent text in Chronicle</strong><small>When off, new activity keeps its event details but omits prompts, replies, thinking, and tool content. Existing entries are unchanged.</small></span><input type="checkbox" checked={chronicleContentEnabled} disabled={privacySaving} onChange={(event) => void savePrivacySetting("gitkeep-chronicle-content", event.currentTarget.checked ? "on" : "off")} /></label>
+            <label className="settings-row"><span><strong>Chronicle retention</strong><small>Older saved activity is permanently removed when you shorten this period or new activity is recorded.</small></span><select value={chronicleRetentionDays} disabled={privacySaving} onChange={(event) => {
+              const next = event.currentTarget.value;
+              const currentDays = chronicleRetentionDays === "unlimited" ? Infinity : Number(chronicleRetentionDays);
+              const nextDays = next === "unlimited" ? Infinity : Number(next);
+              if (nextDays < currentDays && !window.confirm(`Permanently delete Chronicle entries older than ${next} days?`)) return;
+              void savePrivacySetting("gitkeep-chronicle-retention-days", next);
+            }}><option value="unlimited">Keep indefinitely</option><option value="365">1 year</option><option value="90">90 days</option><option value="30">30 days</option></select></label>
+            <button className="secondary-wide" disabled={privacySaving} onClick={() => void clearChronicle()}>Delete all Chronicle history</button>
+            {privacyError && <p className="settings-note" role="alert">{privacyError}</p>}
           </div>
           <div className="settings-section"><h4>Diagnostics</h4><div className="diagnostic-list">
             <div className="diagnostic-row"><span className="diagnostic-icon"><Radio size={16} /></span><div><strong>OpenCode service</strong><small>{snapshot?.setup.opencode === "connected" ? `Connected · ${snapshot.setup.opencodeUrl}` : "Not connected to the local service"}</small></div><span className={`diagnostic-status ${snapshot?.setup.opencode === "connected" ? "ok" : ""}`}>{snapshot?.setup.opencode === "connected" ? "READY" : "OPTIONAL"}</span></div>
@@ -1367,7 +1428,8 @@ function App() {
           </div>
           <div className="settings-section"><h4>Music</h4><button className="attr-launch" onClick={() => { setShowSetup(false); setShowSpotify(true); }}><Music2 size={14} /><span>Manage Spotify connection</span><ArrowUpRight size={13} /></button></div>
         </>,
-      }} />}
+      }} /></Suspense>}
+      <Suspense fallback={<div className="modal-backdrop" role="status">Opening panel…</div>}>
       {showAttributions && <AttributionsModal onBack={() => { setShowAttributions(false); setShowSetup(true); }} onClose={() => setShowAttributions(false)} />}
       {showAlbum && <AlbumPreview playback={spotify.playback} getAnchor={getPriestessAnchor} onClose={() => setShowAlbum(false)} onOpenSpotify={() => setShowSpotify(true)} />}
       {showSpotify && <SpotifyPanel spotify={spotify} onClose={() => setShowSpotify(false)} />}
@@ -1396,6 +1458,7 @@ function App() {
       {showCommands && <CommandPalette commands={commands} onClose={() => setShowCommands(false)} />}
       {selectedAgent && selectedAgent.permission && <PermissionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerPermission} />}
       {selectedAgent && !selectedAgent.permission && selectedAgent.question && <QuestionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerQuestion} onReject={rejectQuestion} />}
+      </Suspense>
       <CelebrationToasts items={celebrations} onDismiss={(id) => setCelebrations((current) => current.filter((entry) => entry.id !== id))} />
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}
       {(loading || (sceneEnabled && !sceneReady && !sceneFailed)) && (

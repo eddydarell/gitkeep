@@ -1,6 +1,7 @@
 import * as React from "react";
 import { MessageSquare, X } from "lucide-react";
 import type { Agent, AgentQuestionField } from "../types";
+import { useModalFocus } from "../useModalFocus";
 
 type AnswerValue = string | number | boolean | string[];
 export type QuestionAnswer = Record<string, AnswerValue>;
@@ -29,38 +30,13 @@ function inputType(field: AgentQuestionField) {
 
 export function QuestionDialog({ agent, onClose, onAnswer, onReject }: QuestionDialogProps) {
   const dialog = React.useRef<HTMLElement>(null);
-  const closeRef = React.useRef(onClose);
+  useModalFocus(dialog, onClose, ".question-dialog-close");
   const [answers, setAnswers] = React.useState<QuestionAnswer>(() => initialAnswers(agent.question?.fields ?? []));
   const [customValues, setCustomValues] = React.useState<Record<string, string>>({});
   const [customModes, setCustomModes] = React.useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState("");
-  closeRef.current = onClose;
   const question = agent.question;
-
-  React.useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>(".question-dialog-close")?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closeRef.current();
-        return;
-      }
-      if (event.key !== "Tab" || !dialog.current) return;
-      const focusable = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]')];
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      previous?.focus();
-    };
-  }, []);
 
   if (!question) return null;
 

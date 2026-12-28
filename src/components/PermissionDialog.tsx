@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, ShieldAlert, X } from "lucide-react";
 import type { Agent } from "../types";
+import { useModalFocus } from "../useModalFocus";
 
 type PermissionDecision = "once" | "always" | "reject";
 
@@ -12,34 +13,9 @@ interface PermissionDialogProps {
 
 export function PermissionDialog({ agent, onClose, onAnswer }: PermissionDialogProps) {
   const dialog = React.useRef<HTMLElement>(null);
-  const closeRef = React.useRef(onClose);
   const [submitting, setSubmitting] = React.useState(false);
-  closeRef.current = onClose;
+  useModalFocus(dialog, onClose, ".permission-dialog-close");
   const permission = agent.permission;
-
-  React.useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>(".permission-dialog-close")?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closeRef.current();
-        return;
-      }
-      if (event.key !== "Tab" || !dialog.current) return;
-      const focusable = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      previous?.focus();
-    };
-  }, []);
 
   if (!permission) return null;
 

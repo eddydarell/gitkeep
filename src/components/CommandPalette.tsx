@@ -1,41 +1,14 @@
 import * as React from "react";
 import { Search, X } from "lucide-react";
 import { filterCommands, type Command } from "../commandPalette";
+import { useModalFocus } from "../useModalFocus";
 
 export function CommandPalette({ commands, onClose }: { commands: readonly Command[]; onClose: () => void }) {
   const [query, setQuery] = React.useState("");
   const input = React.useRef<HTMLInputElement>(null);
   const dialog = React.useRef<HTMLElement>(null);
-  const close = React.useRef(onClose);
-  close.current = onClose;
+  useModalFocus(dialog, onClose, "input");
   const matches = filterCommands(commands, query);
-
-  React.useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    input.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        close.current();
-      } else if (event.key === "Tab" && dialog.current) {
-        const items = [...dialog.current.querySelectorAll<HTMLElement>("input, button:not(:disabled)")];
-        if (!items.length) return;
-        if (event.shiftKey && document.activeElement === items[0]) {
-          event.preventDefault();
-          items[items.length - 1].focus();
-        } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
-          event.preventDefault();
-          items[0].focus();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      if (previous?.isConnected) previous.focus();
-    };
-  }, []);
 
   const run = (command: Command) => { onClose(); command.run(); };
   return <div className="modal-backdrop command-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>

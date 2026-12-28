@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { sanitizeSettingsPatch } from "../../src/syncedSettings.js";
+import { retainChronicle } from "../../src/chronicle.js";
 import { readStore, updateStore } from "../store.js";
 
 /** The interface preferences the browser and the desktop app share. Only keys in src/syncedSettings.ts are accepted. */
@@ -15,7 +16,19 @@ export function registerSettingsRoutes(app: Pick<Express, "get" | "post">) {
         if (value === null) delete store.settings[key];
         else store.settings[key] = value;
       }
+      if (Object.hasOwn(patch, "gitkeep-chronicle-retention-days")) {
+        store.chronicle = retainChronicle(store.chronicle, store.settings["gitkeep-chronicle-retention-days"]);
+      }
     });
     res.json({ settings: (await readStore()).settings });
+  });
+  app.post("/api/chronicle/clear", async (_req, res) => {
+    let deleted = 0;
+    await updateStore((store) => {
+      deleted = store.chronicle.length;
+      store.chronicle = [];
+      store.queuedAnimations = [];
+    });
+    res.json({ deleted });
   });
 }

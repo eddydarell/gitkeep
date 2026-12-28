@@ -1,11 +1,12 @@
 import { BarChart3, CalendarDays, History, Music2, Timer, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import type { MusicLibrary } from "../pomodoroApi";
 import type { usePomodoro } from "../usePomodoro";
 import { AudioTab, CalendarTab, HistoryTab, ReportsTab } from "./PomodoroTabs";
 import type { SpotifyHook } from "../useSpotify";
 import { TimerTab } from "./PomodoroTimer";
 import "./Pomodoro.css";
+import { useModalFocus } from "../useModalFocus";
 
 export type PomodoroTabId = "timer" | "calendar" | "history" | "reports" | "audio";
 const TABS: Array<{ id: PomodoroTabId; label: string; icon: typeof Timer }> = [
@@ -33,16 +34,13 @@ interface PomodoroPanelProps {
 
 export function PomodoroPanel({ pomodoro, realmName, villageMusicOn, soundEnabled, onToggleVillageMusic, music, spotify, onOpenSpotify, onClose, onStart, initialTab = "timer" }: PomodoroPanelProps) {
   const [tab, setTab] = useState<PomodoroTabId>(initialTab);
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const { run, sessions } = pomodoro;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
   const actions = { onRename: pomodoro.rename, onDelete: (id: string) => void pomodoro.remove(id) };
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="pom-modal" role="dialog" aria-modal="true" aria-labelledby="pom-heading">
+      <section ref={dialog} className="pom-modal" role="dialog" aria-modal="true" aria-labelledby="pom-heading">
         <header className="pom-header">
           <div className="quest-emblem"><Timer size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">THE TIMEKEEPER'S HOURGLASS</span><h2 id="pom-heading">Pomodoro</h2></div>

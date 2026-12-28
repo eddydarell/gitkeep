@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ClipboardList, ExternalLink, LoaderCircle, Plug, RefreshCw, X } from "lucide-react";
 import type { ConnectorInfo, ConnectorState, Signal, SignalBoard } from "../signalTypes";
 import { relativeTime } from "../starGirlLogic";
 import "./PrPanel.css";
 import "./WorkBoard.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface WorkBoardProps {
   board: SignalBoard;
@@ -102,6 +103,8 @@ export function Connector({ connector, onToggle, onProjects }: { connector: Conn
 }
 
 export function WorkBoard({ board, demo, onClose, onRefresh, onMarkSeen, onToggle, onProjects }: WorkBoardProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [tab, setTab] = useState<Tab>("needs");
   const [refreshing, setRefreshing] = useState(false);
   const [seenError, setSeenError] = useState(false);
@@ -118,7 +121,7 @@ export function WorkBoard({ board, demo, onClose, onRefresh, onMarkSeen, onToggl
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="work-heading">
+      <section ref={dialog} className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="work-heading">
         <header className="quest-header">
           <div className="quest-emblem"><ClipboardList size={20} /></div>
           <div className="quest-header-title">

@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CalendarDays, LoaderCircle, Mail, RefreshCw, ScrollText, X } from "lucide-react";
 import { demoIntegrationNotices } from "../demoIntegrations";
 import type { IntegrationEventNotice, IntegrationMailNotice, IntegrationNotices, IntegrationProviderId } from "../integrationTypes";
 import "./HeraldPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 const PROVIDER_LABEL: Record<IntegrationProviderId, string> = { google: "Google", microsoft: "Microsoft" };
 
@@ -45,6 +46,8 @@ function EventRow({ item }: { item: IntegrationEventNotice }) {
 }
 
 export function HeraldPanel({ notices, demo = false, onClose, onRefresh }: { notices: IntegrationNotices | null; demo?: boolean; onClose: () => void; onRefresh: () => Promise<void> }) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [refreshing, setRefreshing] = useState(false);
   const sample = useMemo(() => (demo ? demoIntegrationNotices() : null), [demo]);
   const shown = demo ? sample : notices;
@@ -54,7 +57,7 @@ export function HeraldPanel({ notices, demo = false, onClose, onRefresh }: { not
   };
 
   return <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="quest-modal pr-modal herald-modal" role="dialog" aria-modal="true" aria-labelledby="herald-heading">
+    <section ref={dialog} className="quest-modal pr-modal herald-modal" role="dialog" aria-modal="true" aria-labelledby="herald-heading">
       <header className="quest-header">
         <div className="quest-emblem"><ScrollText size={20} /></div>
         <div className="quest-header-title">

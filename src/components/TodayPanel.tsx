@@ -6,6 +6,7 @@ import type { IntegrationNotices } from "../integrationTypes";
 import type { PrDashboard } from "../prTypes";
 import { actionableSignals, type SignalBoard } from "../signalTypes";
 import { nextMeeting, parsePriorities, prioritiesKey, PRIORITY_MAX_LENGTH, type Priority } from "../today";
+import { useModalFocus } from "../useModalFocus";
 
 interface TodayPanelProps {
   realmId: string;
@@ -30,8 +31,7 @@ export function TodayPanel({ realmId, realmName, demo, agents, dashboard, board,
   });
   const [saveError, setSaveError] = React.useState(false);
   const dialog = React.useRef<HTMLElement>(null);
-  const closeRef = React.useRef(onClose);
-  closeRef.current = onClose;
+  useModalFocus(dialog, onClose, 'input:not([type="checkbox"])');
   const sample = React.useMemo(() => demo ? demoIntegrationNotices() : null, [demo]);
   const shown = demo ? sample : notices;
   const meeting = shown ? nextMeeting(shown.events, Date.now()) : null;
@@ -39,31 +39,6 @@ export function TodayPanel({ realmId, realmName, demo, agents, dashboard, board,
   const active = agents.filter((agent) => agent.state === "working" || agent.state === "thinking");
   const work = actionableSignals(board.signals).length;
   const workProblem = board.problems.length > 0 || board.connectors.some((connector) => connector.enabled && !["connected", "connecting"].includes(connector.state));
-
-  React.useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeRef.current();
-      } else if (event.key === "Tab" && dialog.current) {
-        const items = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')];
-        if (!items.length) return;
-        if (event.shiftKey && document.activeElement === items[0]) {
-          event.preventDefault(); items[items.length - 1].focus();
-        } else if (!event.shiftKey && document.activeElement === items[items.length - 1]) {
-          event.preventDefault(); items[0].focus();
-        }
-      }
-    };
-    window.addEventListener("keydown", keydown, true);
-    return () => {
-      window.removeEventListener("keydown", keydown, true);
-      if (previous?.isConnected) previous.focus();
-    };
-  }, []);
 
   const update = (index: number, patch: Partial<Priority>) => {
     const next = priorities.map((item, slot) => {
