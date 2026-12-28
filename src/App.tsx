@@ -67,7 +67,7 @@ import { useQuality } from "./useQuality";
 import { QUALITY_LABELS, type QualityProfile } from "./quality";
 import { villageAudio } from "./scene/VillageAudio";
 import { useRealWeather } from "./useRealWeather";
-import { WEATHER_KIND_LABEL } from "./weather";
+import { WEATHER_KIND_LABEL, weatherStatusLabel } from "./weather";
 import { useAttentionAlerts } from "./useAttentionAlerts";
 import { visibleInVillage, agentActivity } from "./scene/Behavior";
 import { ACTIVITY_LABEL } from "./scene/agents/poses";
@@ -1053,7 +1053,8 @@ function App() {
   const children = (agent: Agent) => party.filter((other) => other.parentSessionId === agent.sessionId);
   const roots = party.filter((agent) => !agent.parentSessionId || !party.some((other) => other.sessionId === agent.parentSessionId));
   const hidden = panels.hidden;
-  const villageState = attentionCount ? "Needs attention" : !peaceful && worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : raining ? "Thunderstorm" : phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful";
+  const currentWeatherStatus = weatherStatusLabel(weather, raining, realWeather.weather?.kind ?? null);
+  const villageState = attentionCount ? "Needs attention" : !peaceful && worldThreat === "dragon" ? "Dragon attack" : underAttack ? "Under attack" : workingCount ? "Quest active" : currentWeatherStatus ?? (phase === "night" ? "Quiet night" : christmas ? "Snowy" : "Peaceful");
   const selectedKids = selectedAgent ? children(selectedAgent) : [];
   const selectedRollup = selectedAgent ? rollup([selectedAgent, ...selectedKids]) : null;
   const selectedChronicle = selectedAgent ? chronicle.filter((entry) => entry.sessionId === selectedAgent.sessionId).slice(0, 6) : [];
@@ -1336,14 +1337,14 @@ function App() {
               <div className="weather-location-heading"><strong>{realWeather.location?.name ?? "Choose a location"}</strong><button type="button" className="weather-location-button" onClick={realWeather.useCurrentLocation}><LocateFixed size={13} />Use current location</button></div>
               <form className="weather-place-form" onSubmit={(event) => { event.preventDefault(); void realWeather.searchLocations(weatherSearch); }}>
                 <label htmlFor="weather-location-search">Or search for a city or region</label>
-                <div className="input-action"><input id="weather-location-search" value={weatherSearch} maxLength={100} onChange={(event) => setWeatherSearch(event.target.value)} placeholder="e.g. Paris, France" /><button type="submit" disabled={realWeather.searching}><Search size={13} />{realWeather.searching ? "Searching" : "Search"}</button></div>
+                <div className="input-action"><input id="weather-location-search" value={weatherSearch} maxLength={100} onChange={(event) => setWeatherSearch(event.target.value)} placeholder="e.g. Järvsö, Sweden" /><button type="submit" disabled={realWeather.searching}><Search size={13} />{realWeather.searching ? "Searching" : "Search"}</button></div>
               </form>
               {realWeather.locations.length > 0 && <ul className="weather-location-results">{realWeather.locations.map((place) => <li key={`${place.latitude},${place.longitude}`}><button type="button" onClick={() => realWeather.selectLocation(place)}>{place.name}</button></li>)}</ul>}
               {realWeather.locationError && <p className="weather-status error" role="alert">{realWeather.locationError}</p>}
-              {realWeather.loading && <p className="weather-status" role="status">Checking current weather…</p>}
+              {realWeather.loading && <p className="weather-status" role="status">Checking forecast…</p>}
               {realWeather.weather && <p className="weather-status" role="status">{WEATHER_KIND_LABEL[realWeather.weather.kind]} · {Math.round(realWeather.weather.temperature)}°C · Wind {Math.round(realWeather.weather.windSpeed)} km/h · Updated {new Date(realWeather.weather.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>}
               {realWeather.weatherError && <p className="weather-status error" role="alert">{realWeather.weatherError}</p>}
-              <p className="weather-attribution">Live conditions from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>, refreshed every 10 minutes. Location is saved in this browser and sent to Open-Meteo for weather data.</p>
+              <p className="weather-attribution">Forecast data © <a href="https://www.smhi.se/" target="_blank" rel="noreferrer">SMHI</a> updates hourly; this app checks every 10 minutes. City search uses <a href="https://photon.komoot.io/" target="_blank" rel="noreferrer">Photon</a> with data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>. Location is saved in this browser and sent to SMHI for forecasts.</p>
             </div>}
             <label className="settings-row"><span><strong>Christmas in the village</strong><small>Cover the village in snow and welcome festive visitors.</small></span><input type="checkbox" checked={christmas} onChange={toggleChristmas} /></label>
             <label className="settings-row"><span><strong>Village performance</strong><small>{quality.profile === "auto" ? `Power: ${quality.power === "plugged-in" ? "plugged in" : quality.power === "battery" ? "battery" : "unknown · using Balanced"}` : "Manual profile · saved on this device"}</small></span><select value={quality.profile} onChange={(event) => quality.setProfile(event.target.value as QualityProfile)}>{(Object.keys(QUALITY_LABELS) as QualityProfile[]).map((profile) => <option key={profile} value={profile}>{QUALITY_LABELS[profile]}</option>)}</select></label>

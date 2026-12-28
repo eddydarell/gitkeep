@@ -68,7 +68,7 @@ export function useRealWeather(enabled: boolean) {
       const matches = await searchWeatherLocations(query, controller.signal);
       if (!controller.signal.aborted) {
         setLocations(matches);
-        if (!matches.length) setLocationError("No matching places. Try a nearby city or region.");
+        if (!matches.length) setLocationError("No matching places in SMHI's forecast area. Try another city or region.");
       }
     } catch (error) {
       if (!controller.signal.aborted) setLocationError(error instanceof Error ? error.message : "Could not search for that location");
@@ -90,7 +90,7 @@ export function useRealWeather(enabled: boolean) {
           setWeatherError("");
         }
       } catch (error) {
-        if (active && !controller.signal.aborted) setWeatherError(error instanceof Error ? error.message : "Could not fetch live weather");
+        if (active && !controller.signal.aborted) setWeatherError(error instanceof Error ? error.message : "Could not fetch the weather forecast");
       } finally {
         if (active) setLoading(false);
       }

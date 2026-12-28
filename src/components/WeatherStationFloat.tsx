@@ -32,10 +32,8 @@ function ForecastIcon({ kind }: { kind: WeatherKind }) {
 }
 
 function hourLabel(time: string) {
-  const hour = Number(time.match(/T(\d{2}):/)?.[1]);
-  return Number.isInteger(hour) && hour >= 0 && hour < 24
-    ? new Date(Date.UTC(2000, 0, 1, hour)).toLocaleTimeString([], { hour: "numeric", timeZone: "UTC" })
-    : "—";
+  const date = new Date(time);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString([], { hour: "numeric" });
 }
 
 function dayLabel(date: string, index: number) {
@@ -126,10 +124,10 @@ export function WeatherStationFloat({ location, weather, loading, error, getAnch
             <small className="weather-station-updated">Last signal · {new Date(weather.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{loading ? " · updating…" : ""}</small>
           </>
         ) : (
-          <p className="weather-station-empty">{loading ? "Scanning the skies…" : "Choose a location in Village settings to begin readings."}</p>
+          <p className="weather-station-empty">{loading ? "Scanning the skies…" : "Choose a location in Village settings to begin forecasts."}</p>
         )}
         {error && <p className="weather-station-error" role="status">{error}</p>}
-        {location && <p className="weather-station-coordinate"><MapPin size={12} /> Live readings · Open-Meteo</p>}
+        {location && <p className="weather-station-coordinate"><MapPin size={12} /> Forecast · SMHI</p>}
         {weather && (
           <>
             <button
