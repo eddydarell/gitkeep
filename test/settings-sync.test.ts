@@ -12,6 +12,8 @@ test("only known preference keys with sensible values are accepted", () => {
   assert.equal(sanitizeSettingsPatch({ "gitkeep-theme": "x".repeat(MAX_SETTING_LENGTH + 1) }), null);
   assert.equal(sanitizeSettingsPatch({ "gitkeep-chronicle-content": "sometimes" }), null);
   assert.equal(sanitizeSettingsPatch({ "gitkeep-chronicle-retention-days": "7" }), null);
+  assert.equal(sanitizeSettingsPatch({ "gitkeep-spotify-lyrics": "always" }), null);
+  for (const value of ["off", "sometimes", "often"]) assert.deepEqual(sanitizeSettingsPatch({ "gitkeep-spotify-lyrics": value }), { "gitkeep-spotify-lyrics": value });
   assert.deepEqual(sanitizeSettingsPatch({ "gitkeep-chronicle-content": "off", "gitkeep-chronicle-retention-days": "90" }), { "gitkeep-chronicle-content": "off", "gitkeep-chronicle-retention-days": "90" });
   assert.equal(sanitizeSettingsPatch(["gitkeep-theme"]), null);
   assert.equal(sanitizeSettingsPatch(null), null);
@@ -19,7 +21,7 @@ test("only known preference keys with sensible values are accepted", () => {
 });
 
 test("the preferences that matter are synced, and transient or private state is not", () => {
-  for (const key of ["gitkeep-theme", "gitkeep-peaceful", "gitkeep-weather", "gitkeep-christmas", "gitkeep-pomodoro-prefs", "gitkeep-unit-overrides", "gitkeep-quality-profile", "gitkeep-realm", "gitkeep-playback-speed", "gitkeep-music-volume", "gitkeep-sfx-volume", "gitkeep-village-music", "gitkeep-panels", "gitkeep-quest-prompt", "gitkeep-quest-model", "gitkeep-chronicle-content", "gitkeep-chronicle-retention-days"]) {
+  for (const key of ["gitkeep-theme", "gitkeep-peaceful", "gitkeep-weather", "gitkeep-christmas", "gitkeep-pomodoro-prefs", "gitkeep-unit-overrides", "gitkeep-quality-profile", "gitkeep-realm", "gitkeep-playback-speed", "gitkeep-music-volume", "gitkeep-sfx-volume", "gitkeep-village-music", "gitkeep-spotify-lyrics", "gitkeep-panels", "gitkeep-quest-prompt", "gitkeep-quest-model", "gitkeep-chronicle-content", "gitkeep-chronicle-retention-days"]) {
     assert.ok((SYNCED_SETTING_KEYS as readonly string[]).includes(key), key);
   }
   for (const key of ["gitkeep-pomodoro-run", "gitkeep-pomodoro-pending", "gitkeep-graves"]) assert.ok(!(SYNCED_SETTING_KEYS as readonly string[]).includes(key), key);

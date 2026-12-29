@@ -1,15 +1,13 @@
 import * as React from "react";
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import type { Agent, AgentQuestionField } from "../types";
-import { useModalFocus } from "../useModalFocus";
 
 type AnswerValue = string | number | boolean | string[];
 export type QuestionAnswer = Record<string, AnswerValue>;
 const OTHER_OPTION = "\u0000other";
 
-interface QuestionDialogProps {
+interface QuestionPanelProps {
   agent: Agent;
-  onClose: () => void;
   onAnswer: (agent: Agent, answer: QuestionAnswer) => Promise<void>;
   onReject: (agent: Agent) => Promise<void>;
 }
@@ -28,9 +26,7 @@ function inputType(field: AgentQuestionField) {
   return field.format === "email" ? "email" : field.format === "uri" ? "url" : field.format === "date" ? "date" : field.format === "date-time" ? "datetime-local" : "text";
 }
 
-export function QuestionDialog({ agent, onClose, onAnswer, onReject }: QuestionDialogProps) {
-  const dialog = React.useRef<HTMLElement>(null);
-  useModalFocus(dialog, onClose, ".question-dialog-close");
+export function QuestionPanel({ agent, onAnswer, onReject }: QuestionPanelProps) {
   const [answers, setAnswers] = React.useState<QuestionAnswer>(() => initialAnswers(agent.question?.fields ?? []));
   const [customValues, setCustomValues] = React.useState<Record<string, string>>({});
   const [customModes, setCustomModes] = React.useState<Record<string, boolean>>({});
@@ -90,8 +86,9 @@ export function QuestionDialog({ agent, onClose, onAnswer, onReject }: QuestionD
   const renderField = (field: AgentQuestionField, index: number) => {
     const id = `agent-question-${index}`;
     const value = answers[field.key];
+    const hasOptions = field.type === "string" && Boolean(field.options?.length);
     return <div className="question-field" key={field.key}>
-      {field.type !== "boolean" && <label htmlFor={id}>{field.title || field.key}{field.required && <span aria-hidden="true"> *</span>}</label>}
+      {field.type !== "boolean" && !hasOptions && <label htmlFor={id}>{field.title || field.key}{field.required && <span aria-hidden="true"> *</span>}</label>}
       {field.description && <small>{field.description}</small>}
       {field.type === "external" ? (
         field.url ? <a href={field.url} target="_blank" rel="noreferrer">Open {field.title || "external form"}</a> : <span>External response required</span>
@@ -101,23 +98,28 @@ export function QuestionDialog({ agent, onClose, onAnswer, onReject }: QuestionD
         <div className="question-options">
           {(field.options ?? []).map((option) => {
             const checked = Array.isArray(value) && value.includes(option.value);
-            return <label key={option.value}><input type="checkbox" checked={checked} onChange={(event) => setValue(field.key, event.target.checked ? [...(Array.isArray(value) ? value : []), option.value] : (Array.isArray(value) ? value.filter((item) => item !== option.value) : []))} /><span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span></label>;
+            return <label className={checked ? "selected" : ""} key={option.value}><input type="checkbox" checked={checked} onChange={(event) => setValue(field.key, event.target.checked ? [...(Array.isArray(value) ? value : []), option.value] : (Array.isArray(value) ? value.filter((item) => item !== option.value) : []))} /><span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span></label>;
           })}
           {field.custom && <input aria-label={`Other ${field.title || field.key}`} placeholder="Other response" value={customValues[field.key] ?? ""} onChange={(event) => setCustomValues((current) => ({ ...current, [field.key]: event.target.value }))} />}
         </div>
       ) : field.type === "string" && field.options?.length ? (
-        <>
-          <select id={id} required={field.required} value={customModes[field.key] ? OTHER_OPTION : typeof value === "string" ? value : ""} onChange={(event) => {
-            const custom = event.target.value === OTHER_OPTION;
-            setCustomModes((current) => ({ ...current, [field.key]: custom }));
-            setValue(field.key, custom ? "" : event.target.value);
-          }}>
-            <option value="">Choose an option</option>
-            {field.options.map((option) => <option key={option.value} value={option.value}>{option.description ? `${option.label} — ${option.description}` : option.label}</option>)}
-            {field.custom && <option value={OTHER_OPTION}>Other…</option>}
-          </select>
-          {customModes[field.key] && <input type="text" required={field.required} placeholder={field.placeholder || "Enter a response"} value={customValues[field.key] ?? ""} onChange={(event) => setCustomValues((current) => ({ ...current, [field.key]: event.target.value }))} />}
-        </>
+        <fieldset className="question-options question-radio-options" aria-required={field.required}>
+          <legend>{field.title || field.key}{field.required && <span aria-hidden="true"> *</span>}</legend>
+          {field.options.map((option) => <label className={!customModes[field.key] && value === option.value ? "selected" : ""} key={option.value}>
+            <input type="radio" name={`${id}-choice`} value={option.value} required={field.required} checked={!customModes[field.key] && value === option.value} onChange={() => {
+              setCustomModes((current) => ({ ...current, [field.key]: false }));
+              setValue(field.key, option.value);
+            }} />
+            <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
+          </label>)}
+          {field.custom && <>
+            <label className={customModes[field.key] ? "selected" : ""}><input type="radio" name={`${id}-choice`} value={OTHER_OPTION} required={field.required} checked={Boolean(customModes[field.key])} onChange={() => {
+              setCustomModes((current) => ({ ...current, [field.key]: true }));
+              setValue(field.key, "");
+            }} /><span><strong>Other</strong></span></label>
+            {customModes[field.key] && <input type="text" required={field.required} aria-label={`Other ${field.title || field.key}`} placeholder={field.placeholder || "Enter a response"} value={customValues[field.key] ?? ""} onChange={(event) => setCustomValues((current) => ({ ...current, [field.key]: event.target.value }))} />}
+          </>}
+        </fieldset>
       ) : (
         <input id={id} type={field.type === "number" || field.type === "integer" ? "number" : inputType(field)} step={field.type === "integer" ? 1 : field.type === "number" ? "any" : undefined} min={field.minimum} max={field.maximum} minLength={field.minLength} maxLength={field.maxLength} required={field.required} placeholder={field.placeholder} value={typeof value === "string" || typeof value === "number" ? value : ""} onChange={(event) => setValue(field.key, event.target.value)} />
       )}
@@ -125,32 +127,29 @@ export function QuestionDialog({ agent, onClose, onAnswer, onReject }: QuestionD
   };
 
   return (
-    <div className="modal-backdrop question-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section ref={dialog} className="quest-modal question-dialog" role="dialog" aria-modal="true" aria-labelledby="agent-question-title">
-        <header className="quest-header">
-          <div className="quest-emblem question-emblem"><MessageSquare size={20} /></div>
-          <div className="quest-header-title">
-            <span className="eyebrow">QUESTION FOR YOU</span>
-            <h2 id="agent-question-title">{question.title}</h2>
-            <small>{agent.name} · {agent.sessionTitle || agent.role}</small>
-          </div>
-          <button type="button" className="icon-button question-dialog-close" aria-label="Close question" onClick={onClose}><X size={18} /></button>
-        </header>
-        <form className="question-dialog-form" onSubmit={(event) => void submit(event)}>
-          <div className="question-dialog-fields">
-            {question.fields.map(renderField)}
-            {question.fields.length === 0 && <p>This agent needs a response, but did not provide any answer fields.</p>}
-            {formError && <p className="question-dialog-error" role="alert">{formError}</p>}
-          </div>
-          <footer className="permission-dialog-footer question-dialog-footer">
-            <button type="button" className="permission-reject" disabled={submitting} onClick={async () => {
-              setSubmitting(true);
-              try { await onReject(agent); } finally { setSubmitting(false); }
-            }}>Reject</button>
-            <button type="submit" className="permission-approve" disabled={submitting || question.fields.length === 0}>Send answer</button>
-          </footer>
-        </form>
-      </section>
-    </div>
+    <section className="agent-request-panel question-panel" aria-labelledby="agent-question-title">
+      <header className="agent-request-heading">
+        <MessageSquare size={16} />
+        <div>
+          <span className="micro-label">YOUR INPUT NEEDED</span>
+          <h3 id="agent-question-title">{question.title}</h3>
+          <small>{agent.name}{agent.sessionTitle ? ` · ${agent.sessionTitle}` : ""}</small>
+        </div>
+      </header>
+      <form className="agent-request-form" onSubmit={(event) => void submit(event)}>
+        <div className="agent-question-fields">
+          {question.fields.map(renderField)}
+          {question.fields.length === 0 && <p>This agent needs a response, but did not provide any answer fields.</p>}
+          {formError && <p className="agent-request-error" role="alert">{formError}</p>}
+        </div>
+        <footer className="agent-request-actions question-actions">
+          <button type="button" className="permission-reject" disabled={submitting} onClick={async () => {
+            setSubmitting(true);
+            try { await onReject(agent); } finally { setSubmitting(false); }
+          }}>Reject</button>
+          <button type="submit" className="permission-approve" disabled={submitting || question.fields.length === 0}>Send answer</button>
+        </footer>
+      </form>
+    </section>
   );
 }

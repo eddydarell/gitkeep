@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
-import { QuestionDialog } from "../src/components/QuestionDialog";
+import { QuestionPanel } from "../src/components/QuestionPanel";
 
-test("question dialog shows the pending question and provides answer and reject actions", () => {
-  const html = renderToStaticMarkup(createElement(QuestionDialog, {
+test("agent info panel shows the question, visible alternatives, and response actions", () => {
+  const html = renderToStaticMarkup(createElement(QuestionPanel, {
     agent: {
       id: "agent-1",
       name: "Orion",
@@ -26,14 +26,18 @@ test("question dialog shows the pending question and provides answer and reject 
         }],
       },
     },
-    onClose() {},
     async onAnswer() {},
     async onReject() {},
   }));
 
+  assert.match(html, /agent-request-panel question-panel/);
+  assert.doesNotMatch(html, /role="dialog"|aria-modal/);
   assert.match(html, /May I update the deployment\?/);
   assert.match(html, /Choose/);
   assert.match(html, /Approve/);
+  assert.match(html, /value="yes"/);
+  assert.match(html, /value="no"/);
+  assert.match(html, /type="radio"/);
   assert.match(html, /Send answer/);
   assert.match(html, />Reject</);
 });

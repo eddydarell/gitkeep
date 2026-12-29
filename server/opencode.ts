@@ -84,8 +84,8 @@ export async function startOpenCode(): Promise<SetupStatus> {
   return { opencode: "connected", opencodeUrl: ensured.url, gh: "unknown" };
 }
 
-export async function reconcileVillage(village: Village, directory = village.path, branch = village.branch, previousAgents: Agent[] = []): Promise<Agent[]> {
-  return reconcileSessions(directory, previousAgents, () => ({ villageId: village.id, branch }));
+export async function reconcileVillage(village: Village, directory = village.path, branch = village.branch, previousAgents: Agent[] = [], source = client): Promise<Agent[]> {
+  return reconcileSessions(directory, previousAgents, () => ({ villageId: village.id, branch }), source);
 }
 
 /** Reconcile the shared service across projects, including sessions with no registered realm. */
@@ -96,22 +96,10 @@ export async function reconcileUniversal(previousAgents: Agent[], match: (direct
 async function reconcileSessions(directory: string | undefined, previousAgents: Agent[], match: (directory: string) => { villageId: string; branch?: string } | undefined, source = client): Promise<Agent[]> {
   if (!source) return [];
   try {
-    const [response, activeSessions, pendingPermissions, pendingForms] = await Promise.all([
+    const [response, activeSessions] = await Promise.all([
       source.session.list({ directory, limit: 200 }),
       source.session.active().catch(() => null),
-      source.permission.request.list().catch(() => []),
-      Promise.resolve().then(() => source.form.list({ location: directory ? { directory } : undefined })).catch(() => null),
     ]);
-    const questions = new Map<string, { formId: string; title: string; fields: AgentQuestionField[] }>();
-    const formList = record(pendingForms).data;
-    (Array.isArray(formList) ? formList : []).forEach((item) => {
-      const form = record(item);
-      const sessionID = str(form.sessionID);
-      const formId = str(form.id);
-      if (!sessionID || !formId || questions.has(sessionID)) return;
-      const fields = Array.isArray(form.fields) ? form.fields.map(questionField).filter((field): field is AgentQuestionField => field !== null).slice(0, 30) : [];
-      questions.set(sessionID, { formId, title: str(form.title).slice(0, 200) || "Agent question", fields });
-    });
     const list = Array.isArray(response.data) ? [...response.data] : [];
     if (!directory) {
       let cursor = response.cursor?.next;
@@ -123,14 +111,36 @@ async function reconcileSessions(directory: string | undefined, previousAgents: 
         cursor = page.cursor?.next;
       }
     }
-    const active = record(activeSessions);
+    const locations = new Set(list.map((item) => str(record(record(item).location).directory, directory ?? "")).filter(Boolean));
+    if (!locations.size && directory) locations.add(directory);
+    const requests = await Promise.all([...locations].map(async (location) => {
+      const scope = { location: { directory: location } };
+      const [permissions, forms] = await Promise.all([
+        Promise.resolve().then(() => source.permission.request.list(scope)).catch(() => null),
+        Promise.resolve().then(() => source.form.list(scope)).catch(() => null),
+      ]);
+      return { permissions, forms };
+    }));
+    const questions = new Map<string, { formId: string; title: string; fields: AgentQuestionField[] }>();
     const pending = new Map<string, Dynamic>();
-    const pendingRequestList = record(pendingPermissions).data;
-    (Array.isArray(pendingRequestList) ? pendingRequestList : []).forEach((item) => {
-      const request = record(item);
-      const sessionID = str(request.sessionID);
-      if (sessionID) pending.set(sessionID, request);
-    });
+    for (const result of requests) {
+      const formList = record(result.forms).data;
+      (Array.isArray(formList) ? formList : []).forEach((item) => {
+        const form = record(item);
+        const sessionID = str(form.sessionID);
+        const formId = str(form.id);
+        if (!sessionID || !formId || questions.has(sessionID)) return;
+        const fields = Array.isArray(form.fields) ? form.fields.map(questionField).filter((field): field is AgentQuestionField => field !== null).slice(0, 30) : [];
+        questions.set(sessionID, { formId, title: str(form.title).slice(0, 200) || "Agent question", fields });
+      });
+      const pendingRequestList = record(result.permissions).data;
+      (Array.isArray(pendingRequestList) ? pendingRequestList : []).forEach((item) => {
+        const request = record(item);
+        const sessionID = str(request.sessionID);
+        if (sessionID) pending.set(sessionID, request);
+      });
+    }
+    const active = record(activeSessions);
     return (directory ? list.slice(0, 200) : list).map((item, index) => {
       const session = record(item);
       const sessionDirectory = str(record(session.location).directory, directory ?? "");
@@ -244,27 +254,27 @@ export async function listOpenCodeModels(directory?: string) {
   return { models, defaultModel: modelOption(record(defaultResponse).data) };
 }
 
-export async function replyToPermission(sessionID: string, requestID: string, decision: "once" | "always" | "reject") {
-  if (!client) throw new Error("OpenCode is not connected");
-  const requests = await client.permission.request.list();
-  if (!requests.data.some((request) => request.id === requestID && request.sessionID === sessionID)) {
+export async function replyToPermission(sessionID: string, requestID: string, decision: "once" | "always" | "reject", source = client) {
+  if (!source) throw new Error("OpenCode is not connected");
+  const requests = await source.permission.list({ sessionID });
+  if (!requests.some((request) => request.id === requestID && request.sessionID === sessionID)) {
     throw new Error("Permission request is no longer pending");
   }
-  return client.permission.reply({ sessionID, requestID, decision });
+  return source.permission.reply({ sessionID, requestID, decision });
 }
 
-export async function replyToForm(sessionID: string, formID: string, answer: Record<string, string | number | boolean | string[]>) {
-  if (!client) throw new Error("OpenCode is not connected");
-  const forms = await client.form.list();
-  if (!forms.data.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
-  return client.session.form.reply({ sessionID, formID, answer });
+export async function replyToForm(sessionID: string, formID: string, answer: Record<string, string | number | boolean | string[]>, source = client) {
+  if (!source) throw new Error("OpenCode is not connected");
+  const forms = await source.session.form.list({ sessionID });
+  if (!forms.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
+  return source.session.form.reply({ sessionID, formID, answer });
 }
 
-export async function cancelOpenCodeForm(sessionID: string, formID: string) {
-  if (!client) throw new Error("OpenCode is not connected");
-  const forms = await client.form.list();
-  if (!forms.data.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
-  return client.session.form.cancel({ sessionID, formID, message: "Rejected by user" });
+export async function cancelOpenCodeForm(sessionID: string, formID: string, source = client) {
+  if (!source) throw new Error("OpenCode is not connected");
+  const forms = await source.session.form.list({ sessionID });
+  if (!forms.some((form) => form.id === formID && form.sessionID === sessionID)) throw new Error("Question is no longer pending");
+  return source.session.form.cancel({ sessionID, formID, message: "Rejected by user" });
 }
 
 /** Reads per-million-token prices from OpenCode's model list, keyed by provider/model. */

@@ -9,6 +9,7 @@ export const SYNCED_SETTING_KEYS = [
   "gitkeep-christmas",
   "gitkeep-weather",
   "gitkeep-village-music",
+  "gitkeep-spotify-lyrics",
   "gitkeep-music-volume",
   "gitkeep-sfx-volume",
   "gitkeep-panels",
@@ -40,6 +41,7 @@ export function sanitizeSettingsPatch(input: unknown): SettingsPatch | null {
     if (value !== null && (typeof value !== "string" || value.length > MAX_SETTING_LENGTH)) return null;
     if (value !== null && key === "gitkeep-chronicle-content" && value !== "on" && value !== "off") return null;
     if (value !== null && key === "gitkeep-chronicle-retention-days" && !["unlimited", "30", "90", "365"].includes(value)) return null;
+    if (value !== null && key === "gitkeep-spotify-lyrics" && !["off", "sometimes", "often"].includes(value)) return null;
     patch[key] = value;
   }
   return patch;

@@ -16,6 +16,7 @@ import { Trophy as TrophyIcon } from "lucide-react";
 import { fetchStats, reportSceneEvent, type Celebration, type StatsMessage, type StatsPayload } from "./stats";
 import { useSpotify } from "./useSpotify";
 import { useLyrics } from "./useLyrics";
+import { lyricsFrequency, type LyricsFrequency } from "./lyricsSchedule";
 import { usePomodoroSpotify } from "./usePomodoroSpotify";
 import { demoBallad, fetchBallad, markBalladPerformed } from "./ballad";
 import { usePrDashboard } from "./usePrDashboard";
@@ -63,8 +64,8 @@ import type { StartOptions } from "./usePomodoro";
 import { HARNESS_LABELS } from "./harness";
 import { Heart as HeartIcon } from "lucide-react";
 import { CostPanel } from "./components/CostPanel";
-import { PermissionDialog } from "./components/PermissionDialog";
-import { QuestionDialog, type QuestionAnswer } from "./components/QuestionDialog";
+import { PermissionPanel } from "./components/PermissionPanel";
+import { QuestionPanel, type QuestionAnswer } from "./components/QuestionPanel";
 import { useQuality } from "./useQuality";
 import { QUALITY_LABELS, type QualityProfile } from "./quality";
 import { villageAudio } from "./scene/VillageAudio";
@@ -275,6 +276,7 @@ function App() {
   const exitCinematicRef = useRef<() => void>(() => undefined);
   const quickStartRef = useRef<() => void>(() => undefined);
   const [villageMusicOn, setVillageMusicOn] = useState(() => typeof window === "undefined" || window.localStorage.getItem(VILLAGE_MUSIC_KEY) !== "off");
+  const [spotifyLyrics, setSpotifyLyrics] = useState<LyricsFrequency>(() => lyricsFrequency(typeof window === "undefined" ? null : window.localStorage.getItem("gitkeep-spotify-lyrics")));
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const [celebrations, setCelebrations] = useState<Celebration[]>([]);
   const celebrationId = useRef(0);
@@ -755,7 +757,7 @@ function App() {
     window.localStorage.setItem(SPEED_KEY, String(playbackSpeed));
   }, [playbackSpeed, sceneReady]);
   useEffect(() => { sceneRef.current?.setQuality(quality.profile, quality.power); }, [quality.profile, quality.power, sceneReady]);
-  const lyrics = useLyrics(spotify.playback?.item ?? null, spotify.playing);
+  const lyrics = useLyrics(spotify.playback?.item ?? null, spotify.playing, spotifyLyrics);
   useEffect(() => {
     const track = spotify.playback?.item;
     sceneRef.current?.setMusic(track ? {
@@ -763,6 +765,7 @@ function App() {
     } : null);
   }, [spotify.playback, spotify.playbackAt, spotify.playing, lyrics.lines, sceneReady]);
   useEffect(() => { window.localStorage.setItem(VILLAGE_MUSIC_KEY, villageMusicOn ? "on" : "off"); }, [villageMusicOn]);
+  useEffect(() => { window.localStorage.setItem("gitkeep-spotify-lyrics", spotifyLyrics); }, [spotifyLyrics]);
   useEffect(() => { void villageAudio.setMusicEnabled(villageMusicOn && !spotify.playing); }, [villageMusicOn, spotify.playing]);
   const realmLevel = stats?.realms[selectedVillage.id]?.level ?? 1;
   useEffect(() => { sceneRef.current?.setProgress(realmLevel); }, [realmLevel, sceneReady]);
@@ -1008,6 +1011,7 @@ function App() {
   const answerPermission = async (agent: Agent, decision: "once" | "always" | "reject") => {
     if (!agent.permission) return;
     if (decision === "always" && !window.confirm("Always allow this permission for this project? OpenCode will save the rule.")) return;
+    let replyError: string | undefined;
     try {
       const response = await fetch(`${API}/permissions/${encodeURIComponent(agent.permission.requestId)}/reply`, {
         method: "POST",
@@ -1015,16 +1019,17 @@ function App() {
         body: JSON.stringify({ sessionId: agent.sessionId, decision, confirmAlways: decision === "always" }),
       });
       const body = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) setError(body.error ?? "Could not respond to permission request");
-      else setSelectedId(null);
+      if (!response.ok) replyError = body.error ?? "Could not respond to permission request";
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : "Could not respond to permission request");
+      replyError = issue instanceof Error ? issue.message : "Could not respond to permission request";
     }
     await loadSnapshot();
+    if (replyError) setError(replyError);
   };
 
   const answerQuestion = async (agent: Agent, answer: QuestionAnswer) => {
     if (!agent.question) return;
+    let replyError: string | undefined;
     try {
       const response = await fetch(`${API}/questions/${encodeURIComponent(agent.question.formId)}/reply`, {
         method: "POST",
@@ -1032,16 +1037,17 @@ function App() {
         body: JSON.stringify({ sessionId: agent.sessionId, answer }),
       });
       const body = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) setError(body.error ?? "Could not answer agent question");
-      else setSelectedId(null);
+      if (!response.ok) replyError = body.error ?? "Could not answer agent question";
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : "Could not answer agent question");
+      replyError = issue instanceof Error ? issue.message : "Could not answer agent question";
     }
     await loadSnapshot();
+    if (replyError) setError(replyError);
   };
 
   const rejectQuestion = async (agent: Agent) => {
     if (!agent.question) return;
+    let replyError: string | undefined;
     try {
       const response = await fetch(`${API}/questions/${encodeURIComponent(agent.question.formId)}/reject`, {
         method: "POST",
@@ -1049,12 +1055,12 @@ function App() {
         body: JSON.stringify({ sessionId: agent.sessionId }),
       });
       const body = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) setError(body.error ?? "Could not reject agent question");
-      else setSelectedId(null);
+      if (!response.ok) replyError = body.error ?? "Could not reject agent question";
     } catch (issue) {
-      setError(issue instanceof Error ? issue.message : "Could not reject agent question");
+      replyError = issue instanceof Error ? issue.message : "Could not reject agent question";
     }
     await loadSnapshot();
+    if (replyError) setError(replyError);
   };
 
   const addRepository = async (event: React.FormEvent) => {
@@ -1181,7 +1187,7 @@ function App() {
             if (target && !universalMode) setActiveVillageId(target.id);
             setSelectedId(pending.id);
             setMode("follow");
-          }}><AlertTriangle size={13} />{globalAttention.length} permission {globalAttention.length === 1 ? "request" : "requests"}</button>}
+          }}><AlertTriangle size={13} />{globalAttention.length} agent {globalAttention.length === 1 ? "request" : "requests"}</button>}
           <span className={`connection-pill ${isDemoVillage ? "demo-pill" : snapshot?.setup.opencode === "connected" ? "live-pill" : "offline-pill"}`}><span className="live-dot" />{isDemoVillage ? "DEMO" : snapshot?.setup.opencode === "connected" ? "LIVE" : "OFFLINE"}</span>
           <button className="subtle-button" onClick={() => setShowToday(true)} title="Today's overview"><ListChecks size={14} /><span>Today</span></button>
           {!selectedVillage.demo && <>
@@ -1210,9 +1216,9 @@ function App() {
         </HudPanel>
       </div>
 
-      <div className="hud-right-stack">
+      <div className={`hud-right-stack ${selectedAgent ? "has-selection" : ""}`}>
         {selectedAgent && (
-          <section className="hud-panel inspector" aria-label="Character inspector">
+          <section className={`hud-panel inspector ${selectedAgent.permission || selectedAgent.question ? "has-request" : ""}`} aria-label="Character inspector">
             <header className="hud-panel-head">
               <div className={`portrait ${selectedAgent.kind}`} style={{ "--portrait-color": selectedAgent.color } as React.CSSProperties}>
                 {selectedAgent.kind === "pet" ? "🐕" : selectedAgent.kind === "villager" ? "♟" : "✦"}
@@ -1224,6 +1230,9 @@ function App() {
             <div className="hud-panel-body inspector-body">
               <p className="inspector-role">{selectedAgent.role}{selectedAgent.model ? ` · ${shortModel(selectedAgent.model)}` : ""}{selectedAgent.harness ? ` · ${HARNESS_LABELS[selectedAgent.harness]}` : ""}</p>
               {selectedAgent.kind === "agent" && <div className={`state-banner tone-${agentActivity(selectedAgent)}`}><span className="state-pulse" />{ACTIVITY_LABEL[agentActivity(selectedAgent)]}{selectedAgent.toolName ? <code>{selectedAgent.toolName}</code> : null}</div>}
+              {selectedAgent.kind === "agent" && selectedAgent.permission && <PermissionPanel key={selectedAgent.permission.requestId} agent={selectedAgent} onAnswer={answerPermission} />}
+              {selectedAgent.kind === "agent" && !selectedAgent.permission && selectedAgent.question && <QuestionPanel key={selectedAgent.question.formId} agent={selectedAgent} onAnswer={answerQuestion} onReject={rejectQuestion} />}
+              {selectedAgent.kind === "agent" && selectedAgent.state === "attention" && !selectedAgent.permission && !selectedAgent.question && <p className="agent-request-unavailable">Request details are unavailable. Try reopening Gitkeep.</p>}
               <div className="inspector-section"><span className="inspector-label">DETAILS</span>
                 <div className="detail-row"><span>Session</span><code>{selectedAgent.kind === "agent" ? selectedAgent.sessionId.slice(0, 18) : "Ambient NPC"}</code></div>
                 <div className="detail-row"><span>Realm</span><span>{universalMode && selectedAgent.kind === "agent" ? selectedAgent.realmName ?? "Unknown realm" : selectedVillage.name}</span></div>
@@ -1416,6 +1425,7 @@ function App() {
           <label className="settings-row"><span><strong>Village sound</strong><small>Enable village music, effects and announcements.</small></span><input type="checkbox" checked={soundEnabled} onChange={() => void toggleAudio()} /></label>
           <label className="settings-row"><span><strong>Village music volume</strong></span><input aria-label="Village music volume" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))} /></label>
           <label className="settings-row"><span><strong>Effects volume</strong></span><input aria-label="Village effects volume" type="range" min="0" max="1" step="0.01" value={sfxVolume} onChange={(event) => setSfxVolume(Number(event.target.value))} /></label>
+          <label className="settings-row"><span><strong>Spotify lyrics</strong><small>Fetch lyrics for the current song at random intervals while Spotify plays.</small></span><select value={spotifyLyrics} onChange={(event) => setSpotifyLyrics(lyricsFrequency(event.target.value))}><option value="off">Off</option><option value="sometimes">Sometimes · 5–10 min</option><option value="often">Often · 2–5 min</option></select></label>
           <div className="settings-section"><h4>Music sources</h4><AudioTab prefs={pomodoro.prefs} setPrefs={pomodoro.setPrefs} villageMusicOn={villageMusicOn} soundEnabled={soundEnabled} onToggleVillageMusic={() => setVillageMusicOn((on) => !on)} library={pomodoroMusic.library} current={pomodoroMusic.current} error={pomodoroMusic.error} onReload={pomodoroMusic.reload} onNext={pomodoroMusic.next} spotify={spotify} onOpenSpotify={() => { setShowSetup(false); setShowSpotify(true); }} runActive={Boolean(pomodoro.run && !pomodoro.run.finished)} /></div>
         </>,
         integrations: <><h3>Integrations</h3><p className="settings-intro">Connect your tools to bring agents, music, and work into the village.</p>
@@ -1456,8 +1466,6 @@ function App() {
         onClose={() => setShowToday(false)} onWork={() => setShowWorkBoard(true)} onPullRequests={() => setShowPrs(true)} onCalendar={() => setShowHerald(true)}
         onFocus={() => openPomodoro()} onAgent={follow} />}
       {showCommands && <CommandPalette commands={commands} onClose={() => setShowCommands(false)} />}
-      {selectedAgent && selectedAgent.permission && <PermissionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerPermission} />}
-      {selectedAgent && !selectedAgent.permission && selectedAgent.question && <QuestionDialog agent={selectedAgent} onClose={() => { setSelectedId(null); setMode("overview"); }} onAnswer={answerQuestion} onReject={rejectQuestion} />}
       </Suspense>
       <CelebrationToasts items={celebrations} onDismiss={(id) => setCelebrations((current) => current.filter((entry) => entry.id !== id))} />
       {error && <div className="toast" role="alert"><AlertTriangle size={15} />{error}<button onClick={() => setError("")} aria-label="Dismiss"><X size={14} /></button></div>}

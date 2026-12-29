@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import test from "node:test";
-import { PermissionDialog } from "../src/components/PermissionDialog";
+import { PermissionPanel } from "../src/components/PermissionPanel";
 
-test("permission dialog shows the request, resources, and direct decisions", () => {
-  const html = renderToStaticMarkup(createElement(PermissionDialog, {
+test("agent info panel shows the approval request, resources, and direct decisions", () => {
+  const html = renderToStaticMarkup(createElement(PermissionPanel, {
     agent: {
       id: "agent-1",
       name: "Orion",
@@ -21,11 +21,12 @@ test("permission dialog shows the request, resources, and direct decisions", () 
         resources: ["deploy.yaml"],
       },
     },
-    onClose() {},
     async onAnswer() {},
   }));
 
-  assert.match(html, /Review request from Orion/);
+  assert.match(html, /agent-request-panel permission-panel/);
+  assert.doesNotMatch(html, /role="dialog"|aria-modal/);
+  assert.match(html, /APPROVAL NEEDED/);
   assert.match(html, /May I update the deployment config\?/);
   assert.match(html, /deploy\.yaml/);
   assert.match(html, /Approve once/);
