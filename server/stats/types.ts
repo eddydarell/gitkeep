@@ -9,7 +9,7 @@ export interface ActivityEvent {
   harness: HarnessId | string;
   sessionId: string;
   cwd?: string;
-  kind: "spawn" | "complete" | "tool";
+  kind: "spawn" | "complete" | "tool" | "output";
   ts: number;
   realmId?: string;
 }

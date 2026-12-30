@@ -77,3 +77,7 @@ export function shortModel(model?: { providerID: string; id: string }) {
   const name = model.id.split("/").at(-1) ?? model.id;
   return name.length > 26 ? `${name.slice(0, 25)}…` : name;
 }
+
+export function agentCountLabel(count: number) {
+  return `${count} ${count === 1 ? "agent" : "agents"}`;
+}

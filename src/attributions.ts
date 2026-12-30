@@ -21,6 +21,15 @@ export interface MusicAttribution {
   licence: string;
 }
 
+export interface ModelAttribution {
+  title: string;
+  file: string;
+  sourceUrl: string;
+  licence: string;
+  licenceUrl: string;
+  changes: string;
+}
+
 export const PIXABAY_SFX_URL = "https://pixabay.com/sound-effects/";
 const PIXABAY_LICENCE = "Pixabay Content License";
 
@@ -108,4 +117,15 @@ export const MUSIC_ATTRIBUTIONS: MusicAttribution[] = [
   { title: "Epic Fight Theme/Boss Battle", file: "epc.mp3", author: "Tarush Singhal", sourceName: OGA, sourceUrl: "https://opengameart.org/content/epic-fight-themeboss-battle", licence: CC0 },
 ];
 
-export const MODELS_NOTE = "3D models are bundled with the project (see assets/).";
+export const MODEL_ATTRIBUTIONS: ModelAttribution[] = [
+  {
+    title: "Starkeeper, the Star-Touched Astronomer",
+    file: "public/models/starkeeper-6c3760.glb",
+    sourceUrl: "https://polyfork.dev/asset/starkeeper-6c3760",
+    licence: "CC BY 4.0",
+    licenceUrl: "https://creativecommons.org/licenses/by/4.0/",
+    changes: "Optimized for runtime with deduplication, pruning and Meshopt compression.",
+  },
+];
+
+export const MODELS_NOTE = "More source and optimization details are in assets/ASSET_MANIFEST.md; other bundled models still need a license review.";

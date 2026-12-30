@@ -6,7 +6,15 @@ import type { Particles } from "../fx/Particles";
 import type { NavGrid, Vec2 } from "../nav/NavGrid";
 import type { Puddle } from "./context";
 
-export type WeatherMode = "clear" | "rain" | "auto";
+export type WeatherMode = "clear" | "rain" | "auto" | "live";
+export type WeatherKind = "clear" | "partlyCloudy" | "overcast" | "mist" | "fog" | "drizzle" | "rain" | "snow" | "hail" | "thunderstorm";
+
+export interface WeatherConditions {
+  kind: WeatherKind;
+  intensity: number;
+  cloudCover: number;
+  thunderstorm: boolean;
+}
 
 /** Seconds of clear weather between automatic showers. */
 export function showerGap(random: () => number): number {
@@ -49,6 +57,13 @@ interface WeatherDeps {
 /** Rain, puddles and lightning. Reports when it starts or stops raining so the village can react. */
 export class Weather {
   mode: WeatherMode = "clear";
+  kind: WeatherKind = "clear";
+  intensity = 0;
+  cloudCover = 0;
+  fog = 0;
+  snowfall = 0;
+  hail = 0;
+  thunderstorm = false;
   /** How hard it is raining, 0 to 1, easing in and out. */
   amount = 0;
   /** Brief brightness of a lightning strike, 0 to 1. */
@@ -62,6 +77,7 @@ export class Weather {
   private showerEndsAt = 0;
   private nextShowerAt = Infinity;
   private strikeIn = 8;
+  private liveConditions: WeatherConditions | null = null;
   private pendingStrikes: number[] = [];
   private thunderQueue: Array<{ at: number; distance: number }> = [];
   private time = 0;
@@ -69,6 +85,11 @@ export class Weather {
   private readonly positions: Float32Array;
   private readonly speeds: Float32Array;
   private readonly streakMaterial: THREE.LineBasicMaterial;
+  private readonly hailstones: THREE.InstancedMesh;
+  private readonly hailPositions: Float32Array;
+  private readonly hailSpeeds: Float32Array;
+  private readonly hailSizes: Float32Array;
+  private readonly hailDummy = new THREE.Object3D();
   private readonly visuals: PuddleVisual[] = [];
   private readonly boltLayer = new THREE.Group();
   private bolt: { line: THREE.Line; age: number } | null = null;
@@ -97,7 +118,24 @@ export class Weather {
     this.streaks.frustumCulled = false;
     this.streaks.visible = false;
     this.streaks.renderOrder = 7;
-    deps.scene.add(this.streaks, this.boltLayer);
+    const hailCount = 220;
+    this.hailPositions = new Float32Array(hailCount * 3);
+    this.hailSpeeds = new Float32Array(hailCount);
+    this.hailSizes = new Float32Array(hailCount);
+    for (let index = 0; index < hailCount; index += 1) {
+      this.hailPositions[index * 3] = (deps.random() - 0.5) * BOX.x;
+      this.hailPositions[index * 3 + 1] = deps.random() * BOX.y;
+      this.hailPositions[index * 3 + 2] = (deps.random() - 0.5) * BOX.z;
+      this.hailSpeeds[index] = 18 + deps.random() * 10;
+      this.hailSizes[index] = 0.055 + deps.random() * 0.055;
+    }
+    const hailMaterial = new THREE.MeshStandardMaterial({ color: 0xd9e7f4, roughness: 0.22, metalness: 0.08, transparent: true, opacity: 0 });
+    this.hailstones = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 5), hailMaterial, hailCount);
+    this.hailstones.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.hailstones.frustumCulled = false;
+    this.hailstones.visible = false;
+    this.hailstones.renderOrder = 7;
+    deps.scene.add(this.streaks, this.hailstones, this.boltLayer);
     this.placePuddles();
   }
 
@@ -110,13 +148,41 @@ export class Weather {
     if (mode === "clear") {
       this.nextShowerAt = Infinity;
       this.showerEndsAt = 0;
+      this.setConditions({ kind: "clear", intensity: 0, cloudCover: 0, thunderstorm: false });
     } else if (mode === "rain") {
       this.nextShowerAt = Infinity;
       this.showerEndsAt = Infinity;
-    } else {
+      this.setConditions({ kind: "rain", intensity: 1, cloudCover: 1, thunderstorm: true });
+    } else if (mode === "auto") {
       this.showerEndsAt = this.raining ? now + showerLength(this.deps.random) : 0;
       this.nextShowerAt = this.raining ? Infinity : now + 25 + this.deps.random() * 40;
+      this.setConditions(this.raining
+        ? { kind: "rain", intensity: 1, cloudCover: 1, thunderstorm: true }
+        : { kind: "clear", intensity: 0, cloudCover: 0, thunderstorm: false });
+    } else {
+      this.nextShowerAt = Infinity;
+      this.showerEndsAt = 0;
+      this.applyLiveConditions();
     }
+  }
+
+  setLiveConditions(conditions: WeatherConditions | null) {
+    this.liveConditions = conditions;
+    if (this.mode === "live") this.applyLiveConditions();
+  }
+
+  private applyLiveConditions() {
+    this.setConditions(this.liveConditions ?? { kind: "clear", intensity: 0, cloudCover: 0, thunderstorm: false });
+  }
+
+  private setConditions(conditions: WeatherConditions) {
+    this.kind = conditions.kind;
+    this.intensity = THREE.MathUtils.clamp(conditions.intensity, 0, 1);
+    this.cloudCover = THREE.MathUtils.clamp(conditions.cloudCover, 0, 1);
+    this.fog = this.kind === "fog" ? this.intensity : this.kind === "mist" ? this.intensity * 0.5 : 0;
+    this.snowfall = this.kind === "snow" ? this.intensity : 0;
+    this.hail = this.kind === "hail" ? this.intensity : 0;
+    this.thunderstorm = conditions.thunderstorm || this.kind === "thunderstorm";
   }
 
   /** Starts a shower right now, as an automatic one that ends by itself. */
@@ -124,6 +190,7 @@ export class Weather {
     this.mode = "auto";
     this.showerEndsAt = now + showerLength(this.deps.random);
     this.nextShowerAt = Infinity;
+    this.setConditions({ kind: "rain", intensity: 1, cloudCover: 1, thunderstorm: true });
   }
 
   /** Returns the new raining state when it changed this frame. */
@@ -133,26 +200,31 @@ export class Weather {
       if (this.raining && now >= this.showerEndsAt) {
         this.showerEndsAt = 0;
         this.nextShowerAt = now + showerGap(this.deps.random);
+        this.setConditions({ kind: "clear", intensity: 0, cloudCover: 0, thunderstorm: false });
       } else if (!this.raining && now >= this.nextShowerAt) {
         this.showerEndsAt = now + showerLength(this.deps.random);
         this.nextShowerAt = Infinity;
+        this.setConditions({ kind: "rain", intensity: 1, cloudCover: 1, thunderstorm: true });
       }
     }
     const changed = this.syncRaining(now);
 
-    const target = this.raining ? 1 : 0;
+    const target = this.raining ? (this.kind === "drizzle" ? Math.max(0.3, 0.55 * this.intensity) : this.intensity) : 0;
     this.amount += Math.sign(target - this.amount) * Math.min(Math.abs(target - this.amount), delta * 0.35);
     const rate = this.raining ? 0.22 * Math.max(0.3, this.amount) : -0.035;
     this.wetness = THREE.MathUtils.clamp(this.wetness + rate * delta, 0, 1);
 
     this.updateStreaks(delta, focus);
+    this.updateHail(delta, focus);
     this.updatePuddles();
     this.updateLightning(delta, now, focus);
     return changed;
   }
 
   private syncRaining(now: number): boolean | null {
-    const wanted = this.mode === "rain" || (this.mode === "auto" && this.showerEndsAt > 0 && now < this.showerEndsAt);
+    const wanted = this.mode === "rain" ||
+      (this.mode === "auto" && this.showerEndsAt > 0 && now < this.showerEndsAt) ||
+      (this.mode === "live" && ["drizzle", "rain", "hail", "thunderstorm"].includes(this.kind));
     if (wanted === this.raining) return null;
     this.raining = wanted;
     this.strikeIn = 3 + this.deps.random() * 5;
@@ -256,6 +328,29 @@ export class Weather {
     this.streaks.geometry.getAttribute("position").needsUpdate = true;
   }
 
+  private updateHail(delta: number, focus: THREE.Vector3) {
+    this.hailstones.visible = this.hail > 0.02;
+    if (!this.hailstones.visible) return;
+    (this.hailstones.material as THREE.MeshStandardMaterial).opacity = 0.9 * smooth(this.hail);
+    this.hailstones.position.set(focus.x, 0, focus.z);
+    for (let index = 0; index < this.hailSpeeds.length; index += 1) {
+      const base = index * 3;
+      this.hailPositions[base + 1] -= this.hailSpeeds[index] * delta;
+      this.hailPositions[base] -= delta * 1.4;
+      if (this.hailPositions[base + 1] < 0) {
+        if (this.deps.random() < 0.08) this.splash(focus.x + this.hailPositions[base], focus.z + this.hailPositions[base + 2]);
+        this.hailPositions[base + 1] = BOX.y;
+        this.hailPositions[base] = (this.deps.random() - 0.5) * BOX.x;
+        this.hailPositions[base + 2] = (this.deps.random() - 0.5) * BOX.z;
+      }
+      this.hailDummy.position.set(this.hailPositions[base], this.hailPositions[base + 1], this.hailPositions[base + 2]);
+      this.hailDummy.scale.setScalar(this.hailSizes[index]);
+      this.hailDummy.updateMatrix();
+      this.hailstones.setMatrixAt(index, this.hailDummy.matrix);
+    }
+    this.hailstones.instanceMatrix.needsUpdate = true;
+  }
+
   private splash(x: number, z: number) {
     const { nav, sparks } = this.deps;
     if (!nav.isWalkable(x, z, 0.05)) return;
@@ -304,7 +399,7 @@ export class Weather {
         this.thunderQueue.splice(index, 1);
       }
     }
-    if (this.amount < 0.6 || !this.raining) return;
+    if (this.amount < 0.6 || !this.raining || (this.mode === "live" && !this.thunderstorm)) return;
     this.strikeIn -= delta;
     if (this.strikeIn > 0) return;
     this.strikeIn = strikeGap(this.deps.random);
@@ -355,6 +450,9 @@ export class Weather {
     this.streaks.removeFromParent();
     this.streaks.geometry.dispose();
     this.streakMaterial.dispose();
+    this.hailstones.removeFromParent();
+    this.hailstones.geometry.dispose();
+    (this.hailstones.material as THREE.Material).dispose();
     this.boltLayer.removeFromParent();
     this.visuals.forEach((visual) => {
       visual.group.removeFromParent();

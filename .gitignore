@@ -4,6 +4,7 @@ dist/
 *.tsbuildinfo
 /opencode.json
 .env*
+!.env.example
 *.env
 /src-tauri/target/
 /src-tauri/gen/

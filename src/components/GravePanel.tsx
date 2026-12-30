@@ -1,9 +1,10 @@
 import { Skull, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatTokens, formatUsd, shortModel, totalTokens } from "../format";
 import { GRAVE_TTL_MS, msLeft, type GraveFailureContext, type GraveRecord } from "../scene/world/graveRecords";
 import type { ChronicleEntry } from "../types";
 import "./GravePanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 const HARNESS: Record<string, string> = { opencode: "OpenCode", claude: "Claude Code", codex: "Codex", "copilot-cli": "Copilot CLI", "copilot-vscode": "Copilot in VS Code" };
 
@@ -39,6 +40,8 @@ interface GravePanelProps {
 }
 
 export function GravePanel({ record, chronicle, onClose }: GravePanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [now, setNow] = useState(() => Date.now());
   const [context, setContext] = useState<GraveFailureContext | undefined>(record.failureContext);
   useEffect(() => {
@@ -52,10 +55,8 @@ export function GravePanel({ record, chronicle, onClose }: GravePanelProps) {
   }, [record]);
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => { window.clearInterval(id); window.removeEventListener("keydown", onKey); };
-  }, [onClose]);
+    return () => window.clearInterval(id);
+  }, []);
 
   const trail = record.sessionId
     ? chronicle.filter((entry) => entry.sessionId === record.sessionId && new Date(entry.at).getTime() <= record.failedAt + 60_000).slice(0, 8)
@@ -74,7 +75,7 @@ export function GravePanel({ record, chronicle, onClose }: GravePanelProps) {
   const left = msLeft(record, now, GRAVE_TTL_MS);
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal grave-modal" role="dialog" aria-modal="true" aria-labelledby="grave-heading">
+      <section ref={dialog} className="quest-modal grave-modal" role="dialog" aria-modal="true" aria-labelledby="grave-heading">
         <header className="quest-header">
           <div className="quest-emblem grave-emblem"><Skull size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">HERE LIES A FAILED RUN</span><h2 id="grave-heading">{record.agentName}</h2><small>{record.role || "Agent"}</small></div>

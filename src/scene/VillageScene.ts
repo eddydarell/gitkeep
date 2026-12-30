@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { HARNESS_BADGES } from "../harness";
 import { nextFrameTime, QualityController, type PowerSource, type QualityProfile } from "../quality";
 import { Bard } from "./world/Bard";
+import { Social } from "./world/Social";
 import type { Ballad } from "../ballad";
 import { Graveyard } from "./world/Graveyard";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -13,6 +14,7 @@ import { UNIT_OVERRIDES_EVENT } from "./unitOverrides";
 import { agentActivity, visibleInVillage, waitingForSubagents } from "./Behavior";
 import { VillageNavigation } from "./Navigation";
 import { NavGrid, type NavSource, type Vec2 } from "./nav/NavGrid";
+import { navigationMapSvg } from "./nav/debugMap";
 import { boxTriangles, extractNavSource, fallbackNavSource } from "./nav/extract";
 import { speciesFor, type Species } from "./species";
 import { Locomotion, type Actor } from "./actors/Actor";
@@ -49,25 +51,27 @@ import { TrophyHall, type HallTrophy } from "./world/TrophyHall";
 import { setSceneEventSink, emitSceneEvent } from "./world/progressState";
 import type { SceneEventKind } from "../statsTypes";
 import { StarGirl, STAR_GIRL_ID } from "./world/StarGirl";
+import { Herald, HERALD_ID } from "./world/Herald";
 import { Timekeeper, TIMEKEEPER_ID } from "./world/Timekeeper";
 import { TimeTraveler } from "./world/TimeTraveler";
 import { Cinematic, PRIORITY } from "./world/Cinematic";
 import type { GraveRecord } from "./world/graveRecords";
-import type { PomodoroSceneState } from "../pomodoro";
 import type { Announcement, PrDashboard } from "../prTypes";
 import { Interactions } from "./world/Interactions";
 import { SleighFlight } from "./world/Sleigh";
-import { Weather, type WeatherMode } from "./world/Weather";
+import { Weather, type WeatherConditions, type WeatherMode } from "./world/Weather";
+import { WeatherStation } from "./world/WeatherStation";
+import { BASE_CAMERA_FOV, clampFirstPersonPitch, FIRST_PERSON_FOV, firstPersonPose } from "./firstPerson";
+import { retainFrameSample, summarizeFrameSamples, type FrameSample } from "./frameStats";
 
 export type { WildlifeTrigger } from "./world/Ecology";
 export type { Phase } from "./world/DayNight";
 export type { SoundCue, ThreatKind } from "./world/context";
 export type { WeatherMode } from "./world/Weather";
+export type SceneMode = "overview" | "follow" | "firstPerson";
 
 const palette = { grass: 0x637b4c, wood: 0x684832 };
 /** Camera position relative to the village centre when the view is (re)centred; matches the opening shot. */
-/** Metres above the chapel's ground where the floating Pomodoro clock hangs. */
-const CLOCK_HEIGHT = 9.5;
 /** Where "center view" (C) puts the camera: the original viewing direction, but down at tall-building height. */
 const CENTER_OFFSET = new THREE.Vector3(20, 13.5, 29.5);
 const gltfLoader = new GLTFLoader();
@@ -118,7 +122,7 @@ const TONE: Record<AgentActivity, NonNullable<LabelSpec["chipTone"]>> = {
 export interface SceneHandle {
   resize: () => void;
   setQuality: (profile: QualityProfile, power: PowerSource) => void;
-  update: (agents: Agent[], selectedId: string | null, mode: "overview" | "follow", underAttack: boolean) => void;
+  update: (agents: Agent[], selectedId: string | null, mode: SceneMode, underAttack: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
   /** Applies what a realm level unlocks (decorations, buildings, residents, stronger defenders). */
   setProgress: (level: number) => void;
@@ -132,12 +136,14 @@ export interface SceneHandle {
   announcePrs: (list: Announcement[]) => void;
   /** Queues work-connector news for Father Aldric. */
   announceWork: (text: string) => void;
-  /** Brings the timekeeper to the square while a Pomodoro session runs; null sends him home. */
-  setPomodoro: (state: PomodoroSceneState | null) => void;
+  /** Queues mail and calendar news for Wren, the village herald. */
+  announceHerald: (text: string) => void;
   /** Where the point above the oracle priestess's head is on the canvas, in CSS pixels; null while she is away. */
   priestessScreen: () => { x: number; y: number; visible: boolean } | null;
   /** Where the floating clock above the church is on the canvas, in CSS pixels; null until the village is built. */
   pomodoroScreen: () => { x: number; y: number; visible: boolean } | null;
+  /** Where the top of the weather station mast projects to on the canvas. */
+  weatherStationScreen: () => { x: number; y: number; visible: boolean } | null;
   /** Starts or stops the cinematic camera. */
   setCinematic: (on: boolean) => void;
   /** The timekeeper rings the bell and says `text`; `tone` colours the sparks. */
@@ -152,12 +158,16 @@ export interface SceneHandle {
   /** Read-only snapshot of the in-game clock. */
   clock: () => { time: number; label: string; phase: Phase; daylight: number };
   setChristmas: (on: boolean) => void;
-  /** Clear skies, constant rain, or random showers. */
+  /** Clear skies, constant rain, random showers, or real-world weather. */
   setWeather: (mode: WeatherMode) => void;
+  /** Applies the current conditions when live weather is selected. */
+  setLiveWeather: (conditions: WeatherConditions | null) => void;
   /** Glides the camera back to the village centre and its default angle. */
   centerView: () => void;
   /** Positions and invariants for tests and diagnostics. */
   debug: () => SceneDebug;
+  /** On-demand SVG of current navigation and landmarks, or null before the world is ready. */
+  navMapSvg: () => string | null;
   /** Runs the simulation without rendering; for tests and diagnostics. */
   advance: (seconds: number, step?: number) => void;
   /** Moves the camera close to an actor or landmark; for tests and diagnostics. */
@@ -177,7 +187,10 @@ export interface SceneDebug {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   landmarks: Record<string, Vec2 | null>;
   center: Vec2;
-  performance: { fps: number; frameMs: number; pixelRatio: number; shadows: boolean; drawCalls: number; triangles: number };
+  camera: { x: number; y: number; z: number; fov: number };
+  cameraMode: SceneMode;
+  firstPersonId: string | null;
+  performance: { fps: number; frameMs: number; frameIntervalMsMedian: number; frameIntervalMsP95: number; renderMsMedian: number; renderMsP95: number; sampleCount: number; pixelRatio: number; shadows: boolean; drawCalls: number; triangles: number };
   grid?: { minX: number; maxX: number; minZ: number; maxZ: number; walkable: number; source: Record<string, number> };
 }
 
@@ -207,10 +220,20 @@ export interface SceneCallbacks {
   onLyreClick?: () => void;
   /** The choral star girl was clicked: open the PR panel. */
   onStarGirlClick?: () => void;
+  /** Wren the herald was clicked: open the mail and calendar notices panel. */
+  onHeraldClick?: () => void;
+  /** Chronos was clicked: open his Pomodoro conversation. */
+  onTimekeeperClick?: () => void;
+  /** The live-weather mast was clicked. */
+  onWeatherStationClick?: () => void;
+  /** Chronos has a line to show above the Pomodoro clock; return true when the app displayed it. */
+  onTimekeeperSay?: (text: string) => boolean;
   /** A gravestone was clicked: show what happened to the run it remembers. */
   onGraveClick?: (record: GraveRecord) => void;
   /** The viewer took the camera (dragged or scrolled) while the cinematic camera was running. */
   onCinematicInterrupt?: () => void;
+  /** The character followed by the first-person camera despawned; the view recentres on the village. */
+  onFirstPersonLost?: () => void;
   onProgress?: (fraction: number) => void;
   onReady?: () => void;
   /** A village event worth counting: raid repelled, dragon slain, Santa caught, a grave dug. */
@@ -227,8 +250,8 @@ const HOSTILE = new Set(["bear", "dragon", "wolf", "boar", "colossus"]);
 
 export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElement, callbacks: SceneCallbacks): SceneHandle {
   let starGirl: StarGirl | null = null;
+  let herald: Herald | null = null;
   let timekeeper: Timekeeper | null = null;
-  let pendingPomodoro: PomodoroSceneState | null = null;
   let prDashboard: PrDashboard | null = null;
   const sceneSeed = Math.floor(Math.random() * 0xffff_ffff) >>> 0;
   let randomState = sceneSeed || 1;
@@ -240,7 +263,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xa9c2be);
   scene.fog = new THREE.Fog(0xa9c2be, 70, 150);
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 220);
+  const camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV, 1, 0.1, 220);
   camera.position.set(17, 36, 25);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -376,6 +399,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let sampleFrames = 0;
   let measuredFps = 0;
   let frameMs = 0;
+  const frameSamples: FrameSample[] = [];
 
   let simTime = 0;
   let playbackSpeed = 1;
@@ -383,8 +407,15 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let disposed = false;
   let ready = false;
   let currentSelected: string | null = null;
-  let currentMode: "overview" | "follow" = "overview";
+  let currentMode: SceneMode = "overview";
   let pendingAgents: Agent[] | null = null;
+  let firstPersonActive = false;
+  let firstPersonId: string | null = null;
+  let firstPersonLostId: string | null = null;
+  let firstPersonYawOffset = 0;
+  let firstPersonPitch = 0;
+  let firstPersonDrag: { x: number; y: number } | null = null;
+  let firstPersonReturn: { position: THREE.Vector3; target: THREE.Vector3 } | null = null;
   let progression: Progression | null = null;
   let terrain: TerrainExpansion | null = null;
   let trophyHall: TrophyHall | null = null;
@@ -393,6 +424,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let priestess: Priestess | null = null;
   let priest: Priest | null = null;
   const pendingWorkNews: string[] = [];
+  const pendingHeraldNews: string[] = [];
   let pendingLevel = 1;
   let pendingTrophies: HallTrophy[] = [];
   setSceneEventSink((kind) => {
@@ -413,6 +445,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   let rimCache: Vec2[] = [];
   const landmarkCache = new Map<string, Vec2 | null>();
   let sourceCounts: Record<string, number> = {};
+  let mapWater: Float32Array = new Float32Array(0);
+  let mapPlots: Array<{ label: string; point: Vec2 }> = [];
   const civilianRespawns = new Map<string, { at: number; agent: Agent; fromHome?: boolean }>();
   /** Villagers who have gone to bed; they come back at dawn. */
   const sleepers = new Map<string, Agent>();
@@ -429,7 +463,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   const clickHandlers: Array<(click: { actor: Actor | null; ground: Vec2 | null; entityId: string | null }) => boolean> = [];
   const extraClickables = new Set<THREE.Object3D>();
   let weather: Weather | null = null;
+  let weatherStation: WeatherStation | null = null;
   let weatherMode: WeatherMode = "clear";
+  let liveWeatherConditions: WeatherConditions | null = null;
 
   const now = () => simTime;
 
@@ -501,6 +537,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     get snowy() { return christmasOn; },
     get wetness() { return weather?.wetness ?? 0; },
     get phase() { return dayNight.phase; },
+    get weatherStationVisible() { return weatherStation?.visible ?? false; },
     get underAttack() { return Boolean(ecology?.threat); },
     get cameraPosition() { return { x: camera.position.x, z: camera.position.z }; },
     addUpdater: (updater) => { updaters.push(updater); },
@@ -1092,14 +1129,12 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         if (existing.mode === "leaving" && !sleepers.has(existing.id)) cancelDeparture(existing);
         const previousCost = existing.reportedCostUsd ?? existing.estimatedCostUsd ?? 0;
         const previousOutcome = existing.lastOutcomeAt;
-        const previousState = existing.state;
         const target = existing as unknown as Record<string, unknown>;
         AGENT_FIELDS.forEach((field) => { target[field] = agent[field]; });
         existing.waitingForSubagents = waitingForSubagents(agent, agents);
         const path = assetForAgent(existing, random);
         if (modelPaths.get(existing) !== path) reskinners.get(existing)?.(path);
         if (existing.kind === "agent") {
-          if (agent.state === "attention" && previousState !== "attention") cinematic.follow(existing.id, 9, PRIORITY.significant, CLOSE_UP);
           const nextCost = agent.reportedCostUsd ?? agent.estimatedCostUsd ?? 0;
           if (showTransientEffects && nextCost - previousCost > 0.00005 && previousCost >= 0) {
             labels.popup(existing.id, `+${formatCost(nextCost - previousCost)}`, "cost");
@@ -1146,6 +1181,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         if (slot) loco.route(created, slot, { speed: "walk" });
       }
     });
+    cinematic.setAttention([...actors.values()]
+      .filter((actor) => actor.kind === "agent" && !actor.disposed && actor.state === "attention")
+      .map((actor) => actor.id));
   }
 
   function updateLabels(actor: Actor) {
@@ -1320,7 +1358,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   function syncLabels() {
     const refresh = labelTick++ % 6 === 0;
     actors.forEach((actor) => {
-      if (actor.disposed) return;
+      if (actor.disposed || actor.id === firstPersonId) return;
       if (refresh) updateLabels(actor);
       const lift = actor.kind === "agent" ? actor.species.height + 1.05 : actor.wildlife === "dragon" ? actor.species.height + 1.2 : actor.species.height + 0.35;
       labels.position(actor.id, new THREE.Vector3(actor.object.position.x, actor.object.position.y + lift + (actor.labelLift ?? 0), actor.object.position.z));
@@ -1334,7 +1372,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     const rect = canvas.getBoundingClientRect();
     pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const hit = raycaster.intersectObjects([...entityLayer.children, questBoard, willow, ...extraClickables], true).find((item) => {
+    const roots = [...entityLayer.children, questBoard, willow, ...extraClickables]
+      .filter((object) => !firstPersonId || object.userData.entityId !== firstPersonId);
+    const hit = raycaster.intersectObjects(roots, true).find((item) => {
       let target: THREE.Object3D | null = item.object;
       while (target && !target.userData.entityId) target = target.parent;
       return Boolean(target);
@@ -1410,8 +1450,19 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
   const onPointerDown = (event: PointerEvent) => {
     centerTween = null;
     pressed = { x: event.clientX, y: event.clientY, at: performance.now() };
+    if (firstPersonActive) firstPersonDrag = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    if (!firstPersonActive || !firstPersonDrag) return;
+    if (event.pointerType === "mouse" && event.buttons === 0) return;
+    const dx = event.clientX - firstPersonDrag.x;
+    const dy = event.clientY - firstPersonDrag.y;
+    firstPersonDrag = { x: event.clientX, y: event.clientY };
+    firstPersonYawOffset -= dx * 0.0045;
+    firstPersonPitch = clampFirstPersonPitch(firstPersonPitch - dy * 0.0035);
   };
   const onPointerUp = (event: PointerEvent) => {
+    firstPersonDrag = null;
     const start = pressed;
     pressed = null;
     if (!start || event.button !== 0) return;
@@ -1419,6 +1470,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     handleClick(event);
   };
   canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerup", onPointerUp);
   controls.addEventListener("start", () => { centerTween = null; });
 
@@ -1465,6 +1517,8 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     sourceCounts = { ground: source.ground.length / 9, paths: source.paths.length / 9, obstacles: source.obstacles.length / 9, water: source.water.length / 9 };
     // Buildings are raised on new land, so find where the map can grow and make the grid big enough to hold it.
     const plan = villageRoot ? planExpansion(villageRoot, NavGrid.build(source), buildingCount()) : NO_EXPANSION;
+    mapWater = source.water;
+    mapPlots = plan.plots.map((plot) => ({ label: `plot ${plot.index + 1}`, point: plot.anchor }));
     const buildNav = () => NavGrid.build(source, plan.reserve ? { reserve: plan.reserve } : {});
     nav = buildNav();
     const well = navigation?.landmarks.get("well") ?? new THREE.Vector3(4, 0, 1);
@@ -1508,6 +1562,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       onThunder: (distance) => callbacks.onSound?.("thunder", THREE.MathUtils.clamp(1 - distance / 90, 0.35, 0.9)),
     });
     weather.setMode(weatherMode, simTime);
+    weather.setLiveConditions(liveWeatherConditions);
+    weatherStation = new WeatherStation(ctx, loadModel, () => callbacks.onWeatherStationClick?.());
+    weatherStation.setEnabled(weatherMode === "live");
+    ctx.addUpdater(weatherStation);
     sleigh = new SleighFlight({
       scene, load: loadModel, random, center: () => center, bounds: () => bounds,
       worldHeight: (x, z) => nav.groundAt(x, z, 0), sparks, sound: (cue) => callbacks.onSound?.(cue, 1),
@@ -1534,6 +1592,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       getRealmId: callbacks.getRealmId, getBallad: callbacks.getBallad,
       onBalladPerformed: callbacks.onBalladPerformed, onBardClick: callbacks.onBardClick,
     }));
+    ctx.addUpdater(new Social(ctx));
     ctx.addUpdater(new Graveyard(ctx, loadModel, (record) => callbacks.onGraveClick?.(record)));
     ctx.addUpdater(new Rainbow(ctx));
     ctx.addUpdater(new Campfire(ctx));
@@ -1558,9 +1617,11 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     starGirl = new StarGirl(ctx, () => callbacks.onStarGirlClick?.(), () => cinematic.follow(STAR_GIRL_ID, 9, PRIORITY.announcement, CLOSE_UP));
     starGirl.setDashboard(prDashboard);
     ctx.addUpdater(starGirl);
-    timekeeper = new Timekeeper(ctx);
+    herald = new Herald(ctx, () => callbacks.onHeraldClick?.(), () => cinematic.follow(HERALD_ID, 9, PRIORITY.announcement, CLOSE_UP));
+    pendingHeraldNews.splice(0).forEach((line) => herald!.announce(line));
+    ctx.addUpdater(herald);
+    timekeeper = new Timekeeper(ctx, () => callbacks.onTimekeeperClick?.(), (text) => callbacks.onTimekeeperSay?.(text) ?? false);
     ctx.addUpdater(timekeeper);
-    timekeeper.setActive(pendingPomodoro !== null);
     atmosphere.addLanterns(["tavern", "gate", "well", "blacksmith"].map((name) => landmark(name)).filter((point): point is Vec2 => point !== null)
       .map((point) => ({ x: point.x, y: nav.groundAt(point.x, point.z, 0), z: point.z })));
     ready = true;
@@ -1589,6 +1650,118 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
 
   const followTarget = new THREE.Vector3();
   const followBefore = new THREE.Vector3();
+  const firstPersonLook = new THREE.Vector3();
+
+  const startCenterView = (fromPosition = camera.position.clone().sub(shakeOffset)) => {
+    const toTarget = new THREE.Vector3(center.x, 0.6, center.z);
+    centerTween = {
+      startedAt: performance.now(),
+      fromTarget: controls.target.clone(),
+      toTarget,
+      fromPosition: fromPosition.clone(),
+      toPosition: toTarget.clone().add(CENTER_OFFSET),
+    };
+  };
+
+  const restoreFirstPersonActor = () => {
+    if (!firstPersonId) return;
+    const actor = actors.get(firstPersonId);
+    if (actor && !actor.disposed) {
+      actor.object.visible = true;
+      updateLabels(actor);
+    }
+    firstPersonId = null;
+  };
+
+  const deactivateFirstPerson = (restoreView: boolean) => {
+    const wasActive = firstPersonActive || firstPersonId !== null;
+    restoreFirstPersonActor();
+    firstPersonActive = false;
+    firstPersonDrag = null;
+    firstPersonYawOffset = 0;
+    firstPersonPitch = 0;
+    if (camera.fov !== BASE_CAMERA_FOV) {
+      camera.fov = BASE_CAMERA_FOV;
+      camera.updateProjectionMatrix();
+    }
+    if (restoreView && firstPersonReturn) {
+      camera.position.copy(firstPersonReturn.position);
+      controls.target.copy(firstPersonReturn.target);
+      controls.enabled = !cinematic.active;
+      if (!cinematic.active) controls.update();
+    } else {
+      controls.enabled = !cinematic.active;
+    }
+    firstPersonReturn = null;
+    return wasActive;
+  };
+
+  const activateFirstPerson = (actor: Actor) => {
+    if (!firstPersonActive) {
+      firstPersonReturn = { position: camera.position.clone().sub(shakeOffset), target: controls.target.clone() };
+    }
+    if (firstPersonId !== actor.id) {
+      restoreFirstPersonActor();
+      firstPersonId = actor.id;
+      actor.object.visible = false;
+      firstPersonYawOffset = 0;
+      firstPersonPitch = 0;
+      firstPersonDrag = null;
+      labels.remove(actor.id);
+    }
+    firstPersonActive = true;
+    firstPersonLostId = null;
+    centerTween = null;
+    controls.enabled = false;
+    if (camera.fov !== FIRST_PERSON_FOV) {
+      camera.fov = FIRST_PERSON_FOV;
+      camera.updateProjectionMatrix();
+    }
+  };
+
+  const applyFirstPersonCamera = (actor: Actor) => {
+    const pose = firstPersonPose(
+      { x: actor.object.position.x, y: actor.object.position.y + actor.tilt.position.y, z: actor.object.position.z },
+      actor.yaw,
+      actor.species.height,
+      firstPersonYawOffset,
+      firstPersonPitch,
+    );
+    camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+    firstPersonLook.set(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
+    camera.lookAt(firstPersonLook);
+  };
+
+  const updateFirstPersonCamera = (): "active" | "lost" | "inactive" => {
+    if (currentMode !== "firstPerson") {
+      if (firstPersonActive || firstPersonId || firstPersonReturn) deactivateFirstPerson(true);
+      firstPersonLostId = null;
+      return "inactive";
+    }
+    if (!ready) return "inactive";
+    const targetId = currentSelected;
+    const actor = targetId ? actors.get(targetId) : undefined;
+    if (actor && !actor.disposed && actor.fade > 0.02) {
+      activateFirstPerson(actor);
+      applyFirstPersonCamera(actor);
+      return "active";
+    }
+    if (firstPersonActive || firstPersonId) {
+      deactivateFirstPerson(false);
+      firstPersonLostId = targetId;
+      startCenterView(camera.position.clone());
+      callbacks.onFirstPersonLost?.();
+      return "lost";
+    }
+    if (targetId && firstPersonLostId !== targetId) {
+      firstPersonLostId = targetId;
+      startCenterView(camera.position.clone());
+      callbacks.onFirstPersonLost?.();
+      return "lost";
+    }
+    return "inactive";
+  };
+
   const applyQuality = () => {
     const settings = quality.settings;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, settings.pixelRatio));
@@ -1600,7 +1773,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     }
     renderer.shadowMap.needsUpdate = true;
   };
-  const resetTiming = () => { lastFrameTime = 0; sampleStarted = 0; sampleFrames = 0; };
+  const resetTiming = () => { lastFrameTime = 0; sampleStarted = 0; sampleFrames = 0; measuredFps = 0; frameMs = 0; frameSamples.length = 0; };
   const animate = (now: number) => {
     if (disposed || document.hidden) { frame = 0; return; }
     frame = requestAnimationFrame(animate);
@@ -1621,22 +1794,26 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     const delta = raw * playbackSpeed;
     simTime += delta;
     camera.position.sub(shakeOffset);
-    if (cinematic.active) cinematic.update(raw);
-    else controls.update();
-    if (centerTween && !cinematic.active) {
-      const t = Math.min(1, (performance.now() - centerTween.startedAt) / 800);
-      const eased = t * t * (3 - 2 * t);
-      controls.target.lerpVectors(centerTween.fromTarget, centerTween.toTarget, eased);
-      camera.position.lerpVectors(centerTween.fromPosition, centerTween.toPosition, eased);
-      if (t >= 1) centerTween = null;
-    }
-    if (currentMode === "follow" && currentSelected && !centerTween && !cinematic.active) {
-      const targetActor = actors.get(currentSelected);
-      if (targetActor) {
-        followTarget.set(targetActor.object.position.x, targetActor.object.position.y + 0.9, targetActor.object.position.z);
-        followBefore.copy(controls.target);
-        controls.target.lerp(followTarget, 1 - Math.exp(-5 * raw));
-        camera.position.add(followBefore.subVectors(controls.target, followBefore));
+    const firstPersonStatus = updateFirstPersonCamera();
+    const firstPersonHandled = firstPersonStatus === "active" || firstPersonStatus === "lost";
+    if (!firstPersonHandled) {
+      if (cinematic.active) cinematic.update(raw);
+      else controls.update();
+      if (centerTween && !cinematic.active) {
+        const t = Math.min(1, (performance.now() - centerTween.startedAt) / 800);
+        const eased = t * t * (3 - 2 * t);
+        controls.target.lerpVectors(centerTween.fromTarget, centerTween.toTarget, eased);
+        camera.position.lerpVectors(centerTween.fromPosition, centerTween.toPosition, eased);
+        if (t >= 1) centerTween = null;
+      }
+      if (currentMode === "follow" && currentSelected && !centerTween && !cinematic.active) {
+        const targetActor = actors.get(currentSelected);
+        if (targetActor) {
+          followTarget.set(targetActor.object.position.x, targetActor.object.position.y + 0.9, targetActor.object.position.z);
+          followBefore.copy(controls.target);
+          controls.target.lerp(followTarget, 1 - Math.exp(-5 * raw));
+          camera.position.add(followBefore.subVectors(controls.target, followBefore));
+        }
       }
     }
     shakeAmount *= Math.exp(-4 * raw);
@@ -1651,11 +1828,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     slashes.update(delta);
     atmosphere.rain = weather?.amount ?? 0;
     atmosphere.flash = weather?.flash ?? 0;
+    atmosphere.weatherFog = weather?.fog ?? 0;
+    atmosphere.weatherSnow = weather?.snowfall ?? 0;
+    atmosphere.cloudCover = weather?.cloudCover ?? 0;
     atmosphere.update(raw, dayNight.daylight, dayNight.progress, dayNight.phase, camera, controls.target);
     if (ready) syncLabels();
     labels.update(camera, canvas.clientWidth, canvas.clientHeight);
     renderer.render(scene, camera);
-    frameMs = performance.now() - frameStarted;
+    const finishedAt = performance.now();
+    frameMs = finishedAt - frameStarted;
+    retainFrameSample(frameSamples, { at: finishedAt, intervalMs: elapsed, renderMs: frameMs });
   };
   const onVisibilityChange = () => {
     if (document.hidden) {
@@ -1681,6 +1863,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     update: (agents, selectedId, mode) => {
       currentSelected = selectedId;
       currentMode = mode;
+      if (mode !== "firstPerson") {
+        if (firstPersonActive || firstPersonId || firstPersonReturn) deactivateFirstPerson(true);
+        firstPersonLostId = null;
+      }
       if (!ready) {
         pendingAgents = agents;
         return;
@@ -1709,18 +1895,20 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
     setWeather: (mode) => {
       weatherMode = mode;
       weather?.setMode(mode, simTime);
+      weatherStation?.setEnabled(mode === "live");
+    },
+    setLiveWeather: (conditions) => {
+      liveWeatherConditions = conditions;
+      weather?.setLiveConditions(conditions);
     },
     centerView: () => {
-      const toTarget = new THREE.Vector3(center.x, 0.6, center.z);
-      centerTween = {
-        startedAt: performance.now(),
-        fromTarget: controls.target.clone(),
-        toTarget,
-        fromPosition: camera.position.clone().sub(shakeOffset),
-        toPosition: toTarget.clone().add(CENTER_OFFSET),
-      };
+      deactivateFirstPerson(false);
+      startCenterView();
     },
     focusDebug: (id, distance = 5, azimuth = 0.6, height?: number) => {
+      if (firstPersonActive || firstPersonId) deactivateFirstPerson(false);
+      centerTween = null;
+      controls.enabled = !cinematic.active;
       const actor = actors.get(id) ?? [...actors.values()].find((item) => item.wildlife === id || item.name === id);
       const spot = actor ? null : landmark(id);
       if (!actor && !spot) return false;
@@ -1749,7 +1937,10 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       guards: ready ? ecology.guardsOnDuty : 0,
       bounds,
       center,
-      performance: { fps: document.hidden ? 0 : measuredFps, frameMs, pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+      camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z, fov: camera.fov },
+      cameraMode: currentMode,
+      firstPersonId: firstPersonActive ? firstPersonId : null,
+      performance: { fps: document.hidden ? 0 : measuredFps, frameMs, ...summarizeFrameSamples(frameSamples), pixelRatio: renderer.getPixelRatio(), shadows: renderer.shadowMap.enabled, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
       grid: nav ? { minX: nav.minX, maxX: nav.maxX, minZ: nav.minZ, maxZ: nav.maxZ, walkable: nav.cellsFor(0.4).length, source: sourceCounts } : undefined,
       landmarks: Object.fromEntries(["house-two-story", "blacksmith", "tavern", "chapel", "watchtower", "windmill", "cottage-small", "well", "market-stall", "gate"].map((name) => [name, ready ? landmark(name) : null])),
       actors: [...actors.values()].map((actor) => ({
@@ -1764,6 +1955,16 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
         altitude: actor.airborne ? actor.object.position.y - (nav ? nav.groundAt(actor.object.position.x, actor.object.position.z, 0) : 0) : undefined,
       })),
     }),
+    navMapSvg: () => {
+      if (!ready || !nav) return null;
+      return navigationMapSvg(nav, mapWater, {
+        landmarks: [...(navigation?.landmarks ?? [])].map(([label, point]) => ({ label, point })),
+        plots: mapPlots,
+        actors: [...actors.values()].filter((actor) => !actor.disposed).map((actor) => ({ x: actor.object.position.x, z: actor.object.position.z })),
+        camera: camera.position,
+        bounds,
+      });
+    },
     setPlaybackSpeed: (speed) => { playbackSpeed = speed; },
     setProgress: (level) => { pendingLevel = level; progression?.setLevel(level); },
     setTrophies: (list) => { pendingTrophies = list; trophyHall?.setTrophies(list); },
@@ -1774,9 +1975,9 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       if (priest) priest.announce(text);
       else { pendingWorkNews.push(text); if (pendingWorkNews.length > 8) pendingWorkNews.shift(); }
     },
-    setPomodoro: (state) => {
-      pendingPomodoro = state;
-      timekeeper?.setActive(state !== null);
+    announceHerald: (text) => {
+      if (herald) herald.announce(text);
+      else { pendingHeraldNews.push(text); if (pendingHeraldNews.length > 20) pendingHeraldNews.shift(); }
     },
     announcePomodoro: (text, tone) => {
       timekeeper?.announce(text, tone);
@@ -1788,14 +1989,19 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
     },
     pomodoroScreen: () => {
-      const spot = ready ? landmark("chapel") : null;
-      if (!spot) return null;
-      cinematicPoint.set(spot.x, nav.groundAt(spot.x, spot.z, 0) + CLOCK_HEIGHT, spot.z).project(camera);
+      if (!ready || !timekeeper?.headAt(cinematicPoint)) return null;
+      cinematicPoint.project(camera);
+      return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
+    },
+    weatherStationScreen: () => {
+      if (!ready || !weatherStation?.headAt(cinematicPoint)) return null;
+      cinematicPoint.project(camera);
       return { x: (cinematicPoint.x * 0.5 + 0.5) * canvas.clientWidth, y: (1 - (cinematicPoint.y * 0.5 + 0.5)) * canvas.clientHeight, visible: cinematicPoint.z > -1 && cinematicPoint.z < 1 };
     },
     setCinematic: (on) => {
       if (on) {
         if (cinematic.active) return;
+        if (firstPersonActive || firstPersonId || firstPersonReturn) deactivateFirstPerson(true);
         centerTween = null;
         controls.enabled = false;
         cinematic.start();
@@ -1810,6 +2016,7 @@ export function mountVillageScene(canvas: HTMLCanvasElement, labelHost: HTMLElem
       canvas.removeEventListener("pointerdown", takeOver);
       canvas.removeEventListener("wheel", takeOver);
       canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       controls.dispose();
       effects.forEach((effect) => effect.dispose());

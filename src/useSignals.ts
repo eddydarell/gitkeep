@@ -9,7 +9,7 @@ const isBoard = (value: unknown): value is SignalBoard =>
   typeof value === "object" && value !== null && Array.isArray((value as SignalBoard).signals) && Array.isArray((value as SignalBoard).connectors);
 
 /** Work signals from MCP connectors: live from the bridge (GET + SSE) or sample data for the demo village. */
-export function useSignals({ demo, onAnnounce }: { demo: boolean; onAnnounce?: (text: string) => void }) {
+export function useSignals({ demo, resetVersion, onAnnounce }: { demo: boolean; resetVersion: number; onAnnounce?: (text: string) => void }) {
   const [live, setLive] = useState<SignalBoard | null>(null);
   const [sample, setSample] = useState(demoBoard);
   const announceRef = useRef(onAnnounce);
@@ -21,7 +21,11 @@ export function useSignals({ demo, onAnnounce }: { demo: boolean; onAnnounce?: (
       .then((data) => { if (!cancelled && isBoard(data)) setLive(data); })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, []);
+  }, [demo]);
+
+  useEffect(() => {
+    if (demo) setSample(demoBoard());
+  }, [demo, resetVersion]);
 
   /** Feed every SSE message here; anything that is not a signals update is ignored. */
   const handleEvent = useCallback((message: { type?: string; payload?: unknown }) => {

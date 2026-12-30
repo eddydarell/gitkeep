@@ -16,7 +16,9 @@ test("claude: model, usage counted once per message, tools and completion", () =
   const acc = newAccum("s1");
   const base = { cwd: "/w/repo", timestamp: "2026-01-01T00:00:00.000Z", isSidechain: false };
   const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2, cache_creation_input_tokens: 1 };
-  reduceClaudeLine(acc, j({ ...base, type: "assistant", message: { id: "m1", model: "claude-sonnet-4", usage, content: [{ type: "text", text: "secret" }] } }));
+  const output = reduceClaudeLine(acc, j({ ...base, type: "assistant", message: { id: "m1", model: "claude-sonnet-4", usage, content: [{ type: "text", text: "Agent reply" }] } }));
+  assert.equal(output[0].summary, "agent output");
+  assert.equal(output[0].content, "Agent reply");
   const events = reduceClaudeLine(acc, j({ ...base, type: "assistant", message: { id: "m1", model: "claude-sonnet-4", usage, content: [{ type: "tool_use", name: "Bash", input: {} }] } }));
   assert.equal(acc.cwd, "/w/repo");
   assert.deepEqual(acc.model, { providerID: "anthropic", id: "claude-sonnet-4" });
@@ -52,6 +54,32 @@ test("codex: meta, subagent parent, tools and cumulative tokens", () => {
   assert.equal(done[0].kind, "complete");
 });
 
+test("harness reducers retain prompts, thinking, and agent/tool text", () => {
+  const claude = newAccum("claude-1");
+  const user = reduceClaudeLine(claude, j({
+    type: "user", timestamp: "2026-01-01T00:00:00Z",
+    message: { content: [{ type: "text", text: "keep this prompt private" }, { type: "tool_result", content: "command output" }] },
+  }));
+  assert.deepEqual(user.map((event) => event.summary), ["user prompt", "tool output"]);
+  assert.equal(user[0].content, "keep this prompt private");
+  const thinking = reduceClaudeLine(claude, j({
+    type: "assistant", timestamp: "2026-01-01T00:00:01Z",
+    message: { content: [{ type: "thinking", thinking: "Let me reason through this." }] },
+  }));
+  assert.equal(thinking[0].summary, "agent thinking");
+
+  const codex = reduceCodexLine(newAccum("codex-1"), j({
+    type: "response_item", timestamp: "2026-01-01T00:00:00Z",
+    payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Codex reply" }] },
+  }));
+  assert.equal(codex[0].content, "Codex reply");
+  const codexPrompt = reduceCodexLine(newAccum("codex-2"), j({
+    type: "event_msg", timestamp: "2026-01-01T00:00:00Z",
+    payload: { type: "user_message", message: "Codex prompt" },
+  }));
+  assert.equal(codexPrompt[0].summary, "user prompt");
+});
+
 test("copilot cli: only the final turn completes, usage accumulates", () => {
   const acc = newAccum("k1");
   reduceCopilotCliLine(acc, j({ type: "session.start", timestamp: "2026-01-01T00:00:00Z", data: { context: { cwd: "/w/repo" }, selectedModel: "claude-haiku-4.5" } }));
@@ -69,6 +97,13 @@ test("copilot cli: only the final turn completes, usage accumulates", () => {
   assert.deepEqual(parseWorkspaceYaml("id: x\ncwd: /w/repo\nname: Fix the bug\n"), { title: "Fix the bug", cwd: "/w/repo" });
 });
 
+test("Copilot CLI records prompts, thinking and subagent responses", () => {
+  const acc = newAccum("k2");
+  assert.equal(reduceCopilotCliLine(acc, j({ type: "user.message", data: { content: "Copilot prompt" } }))[0].summary, "user prompt");
+  assert.equal(reduceCopilotCliLine(acc, j({ type: "assistant.reasoning", data: { text: "Copilot thought" } }))[0].summary, "agent thinking");
+  assert.equal(reduceCopilotCliLine(acc, j({ type: "subagent.completed", data: { output: "Child reply" } }))[0].summary, "subagent response");
+});
+
 test("vscode chat: title, model, tools, folder", () => {
   const acc = newAccum("v1");
   reduceVscodeChatLine(acc, j({ kind: 0, v: { requests: [] } }));
@@ -80,6 +115,19 @@ test("vscode chat: title, model, tools, folder", () => {
   assert.equal(acc.activity, "reading");
   assert.equal(folderFromWorkspaceJson(j({ folder: "file:///Users/me/My%20Repo" })), "/Users/me/My Repo");
   assert.equal(folderFromWorkspaceJson(j({ folder: "vscode-remote://x" })), undefined);
+});
+
+test("VS Code chat records the request and its assistant thinking and response", () => {
+  const acc = newAccum("v2");
+  const events = reduceVscodeChatLine(acc, j({
+    kind: 2, k: ["requests"], v: [{
+      requestId: "request-1", timestamp: 1772612620990, message: "VS Code prompt",
+      response: [{ kind: "markdownContent", value: "VS Code reply" }, { kind: "thinking", value: "VS Code thought" }],
+      result: {},
+    }],
+  }));
+  assert.deepEqual(events.map((event) => event.summary), ["user prompt", "agent output", "agent thinking", undefined]);
+  assert.deepEqual(events.slice(0, 3).map((event) => event.content), ["VS Code prompt", "VS Code reply", "VS Code thought"]);
 });
 
 test("tool names fold into activities", () => {

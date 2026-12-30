@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   PRESETS, clampConfig, createRun, finishRun, announcementFor, mergeAgents, pause, resume, skip, snapshotAgents, tick,
-  type AgentSnapshot, type Announcement, type PomodoroConfig, type PomodoroEvent, type PomodoroPhase, type PomodoroRun, type SessionKind, type SessionRecord,
+  POMODORO_MUSIC_PRESETS, type AgentSnapshot, type Announcement, type PomodoroConfig, type PomodoroEvent, type PomodoroMusicPreset, type PomodoroPhase, type PomodoroRun, type SessionKind, type SessionRecord,
 } from "./pomodoro";
 import { deleteSession, fetchSessions, patchSession, saveSession } from "./pomodoroApi";
 
@@ -9,6 +9,10 @@ const RUN_KEY = "gitkeep-pomodoro-run";
 const PENDING_KEY = "gitkeep-pomodoro-pending";
 const PREFS_KEY = "gitkeep-pomodoro-prefs";
 const AGENT_SCAN_MS = 20_000;
+
+/** An idle timer needs no interval; paused sessions only need the occasional agent scan. */
+export const pomodoroIntervalMs = (run: Pick<PomodoroRun, "segmentStartedAt"> | null) =>
+  !run ? null : run.segmentStartedAt === null ? AGENT_SCAN_MS : 250;
 
 export interface PomodoroTemplate { id: string; name: string; kind: SessionKind; config: PomodoroConfig }
 
@@ -18,6 +22,7 @@ export interface PomodoroPrefs {
   musicOn: boolean;
   musicSource: "folder" | "link" | "spotify";
   musicLink: string;
+  musicPreset: PomodoroMusicPreset;
   /** An album, playlist or song to start the Spotify source with; empty continues the last one. */
   spotifyContext: string;
   musicVolume: number;
@@ -30,7 +35,7 @@ export interface PomodoroPrefs {
 }
 
 export const DEFAULT_PREFS: PomodoroPrefs = {
-  autoStart: true, notifications: false, musicOn: false, musicSource: "folder", musicLink: "", spotifyContext: "", musicVolume: 0.5, musicInBreaks: false, cinematicOnStart: true,
+  autoStart: true, notifications: false, musicOn: false, musicSource: "folder", musicLink: "", musicPreset: "lofi", spotifyContext: "", musicVolume: 0.5, musicInBreaks: false, cinematicOnStart: true,
   kind: "work", config: PRESETS.work, templates: [],
 };
 
@@ -38,8 +43,12 @@ export function loadPrefs(): PomodoroPrefs {
   try {
     const raw = JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<PomodoroPrefs>;
     const kind = (Object.keys(PRESETS) as SessionKind[]).includes(raw.kind as SessionKind) ? (raw.kind as SessionKind) : DEFAULT_PREFS.kind;
+    const musicPreset = raw.musicPreset === "custom" || POMODORO_MUSIC_PRESETS.some((item) => item.id === raw.musicPreset)
+      ? raw.musicPreset as PomodoroMusicPreset
+      : raw.musicLink?.trim() ? "custom" : DEFAULT_PREFS.musicPreset;
     return {
       ...DEFAULT_PREFS, ...raw, kind, config: clampConfig(raw.config, PRESETS[kind]),
+      musicPreset,
       musicVolume: Math.max(0, Math.min(1, Number(raw.musicVolume ?? DEFAULT_PREFS.musicVolume))),
       templates: (Array.isArray(raw.templates) ? raw.templates : []).slice(0, 20).map((item) => ({ ...item, config: clampConfig(item.config) })),
     };
@@ -91,6 +100,7 @@ export function usePomodoro({ agents, realm, onAnnounce, onSaved }: UsePomodoroO
   const realmRef = useRef(realm);
   const callbacks = useRef({ onAnnounce, onSaved });
   const lastScan = useRef(0);
+  const intervalMs = pomodoroIntervalMs(run);
   agentsRef.current = agents;
   realmRef.current = realm;
   callbacks.current = { onAnnounce, onSaved };
@@ -155,14 +165,15 @@ export function usePomodoro({ agents, realm, onAnnounce, onSaved }: UsePomodoroO
   }, [announceEvents, close, setRun]);
 
   useEffect(() => {
+    if (intervalMs === null) return;
     const step = () => {
       const current = runRef.current;
-      const at = Date.now();
-      setNow(at);
       if (!current) return;
+      const at = Date.now();
+      if (current.segmentStartedAt !== null) setNow(at);
       const { run: next, events } = tick(current, at);
       let updated = next;
-      if (at - lastScan.current > AGENT_SCAN_MS || events.length) {
+      if (at - lastScan.current >= AGENT_SCAN_MS || events.length) {
         lastScan.current = at;
         const merged = mergeAgents(updated.agents, snapshotAgents(agentsRef.current, at));
         if (merged !== updated.agents) updated = { ...updated, agents: merged };
@@ -170,13 +181,13 @@ export function usePomodoro({ agents, realm, onAnnounce, onSaved }: UsePomodoroO
       if (events.length) apply(updated, events, at);
       else if (updated !== current) setRun(updated);
     };
-    const id = window.setInterval(step, 250);
+    const id = window.setInterval(step, intervalMs);
     document.addEventListener("visibilitychange", step);
     return () => {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", step);
     };
-  }, [apply, setRun]);
+  }, [apply, setRun, intervalMs, run?.id]);
 
   const start = useCallback((options: StartOptions) => {
     if (runRef.current) return;

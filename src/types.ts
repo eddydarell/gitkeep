@@ -30,6 +30,37 @@ export interface ModelIdentity {
   id: string;
 }
 
+/** A selectable OpenCode model for a quest session. */
+export interface OpenCodeModelOption {
+  providerID: string;
+  id: string;
+  name: string;
+}
+
+export interface AgentQuestionField {
+  key: string;
+  type: "string" | "number" | "integer" | "boolean" | "multiselect" | "external";
+  title?: string;
+  description?: string;
+  required?: boolean;
+  placeholder?: string;
+  format?: "email" | "uri" | "date" | "date-time";
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  options?: Array<{ value: string; label: string; description?: string }>;
+  custom?: boolean;
+  default?: string | number | boolean | string[];
+  url?: string;
+}
+
+export interface AgentQuestion {
+  formId: string;
+  title: string;
+  fields: AgentQuestionField[];
+}
+
 export interface GitRemote {
   name: string;
   url: string;
@@ -102,6 +133,7 @@ export interface Agent {
     resources: string[];
     message?: string;
   };
+  question?: AgentQuestion;
   kind: EntityKind;
   color: string;
   routine?: string;
@@ -111,12 +143,15 @@ export interface ChronicleEntry {
   id: string;
   at: string;
   sessionId?: string;
+  parentSessionId?: string;
   agentName: string;
   state: string;
   toolName?: string;
   activity?: AgentActivity;
   villageId: string;
   summary: string;
+  /** Locally stored output or tool details, with best-effort credential redaction. */
+  content?: string;
 }
 
 export interface UsageTotals {
@@ -180,6 +215,7 @@ export interface GitHubProjectItem {
   repository?: string;
   url?: string;
   body?: string;
+  status?: string;
 }
 
 export interface Worktree {

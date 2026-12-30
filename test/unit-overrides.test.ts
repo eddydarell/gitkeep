@@ -53,6 +53,7 @@ test("assetForAgent keeps the built-in mapping without overrides", () => {
   assert.equal(assetForAgent(agent({ role: "Orchestrator" })), "/models/fairy-tale-king-ca3943.glb");
   assert.equal(assetForAgent(agent({ role: "x", parentSessionId: "p" })), "/models/gnome-mage-base.glb");
   assert.equal(assetForAgent(agent({ kind: "villager", role: "Baker" })), "/models/older-woman-with-a-basket-base.glb");
+  assert.equal(assetForAgent(agent({ kind: "villager", name: "Chronos", role: "Timekeeper elder" })), "/models/starkeeper-6c3760.glb");
   assert.equal(assetForAgent(agent({ kind: "villager", role: "?" })), "/models/farmer-base.glb");
 });
 

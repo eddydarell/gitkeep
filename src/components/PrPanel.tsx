@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, LoaderCircle, RefreshCw, Star, X } from "lucide-react";
 import type { PrDashboard, PrDeployment, PrItem } from "../prTypes";
 import { activitySummaryText, parseSeenPrs, prHighlight, prSeenKey, prSeenStorageKey, type SeenPrs } from "../prSeen";
 import { closedStateLabel, deploymentStages, evidenceUrl, PR_TABS, relativeTime, statusChips, tabCounts, tabItems, type PrTab } from "../starGirlLogic";
 import { PrDetailView } from "./PrDetailView";
 import "./PrPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface PrPanelProps {
   dashboard: PrDashboard | null;
   demo?: boolean;
+  resetVersion?: number;
   onClose: () => void;
   onRefresh: () => Promise<void>;
 }
@@ -197,7 +199,9 @@ function RepositoryScope({ onRefresh }: { onRefresh: () => Promise<void> }) {
   </details>;
 }
 
-export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
+export function PrPanel({ dashboard, demo, resetVersion = 0, onClose, onRefresh }: PrPanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [tab, setTab] = useState<PrTab>("needs");
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<PrItem | null>(null);
@@ -211,6 +215,9 @@ export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
     let changes = 0;
     setStored({ key: storageKey, seen: {}, ready: false });
     setSeenError("");
+    if (demo && resetVersion > 0) {
+      try { window.localStorage.removeItem(storageKey); } catch { /* Demo reset still clears bridge marks. */ }
+    }
     const sync = (event: Event) => {
       const detail = (event as CustomEvent<{ scope: string; marks: SeenPrs }>).detail;
       if (detail?.scope === storageKey) { changes++; setStored({ key: storageKey, seen: detail.marks, ready: true }); }
@@ -238,7 +245,7 @@ export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
     };
     void load().catch(() => { if (!cancelled) setSeenError("Could not load seen status on this device."); });
     return () => { cancelled = true; window.removeEventListener("gitkeep-pr-seen", sync); };
-  }, [storageKey]);
+  }, [storageKey, demo, resetVersion]);
   const mark = async (item: PrItem, marked: boolean) => {
     try {
       const response = await saveSeen(storageKey, prSeenKey(item), marked, item.activityRevision);
@@ -266,7 +273,7 @@ export function PrPanel({ dashboard, demo, onClose, onRefresh }: PrPanelProps) {
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="pr-heading">
+      <section ref={dialog} className="quest-modal pr-modal" role="dialog" aria-modal="true" aria-labelledby="pr-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Star size={20} /></div>
           <div className="quest-header-title">

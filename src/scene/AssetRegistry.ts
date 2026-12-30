@@ -3,6 +3,7 @@ import { catalogEntry } from "./unitCatalog";
 import { getOverrides, resolveModel } from "./unitOverrides";
 
 export const VILLAGE_KIT = "/models/kit-medieval-village-kit-ca0b43.glb";
+export const WEATHER_STATION_MODEL = "/models/weather-station-mast-f84278.glb";
 
 const models = {
   king: "/models/fairy-tale-king-ca3943.glb",
@@ -153,6 +154,7 @@ const PLACEHOLDER_ROLES = new Set(["", "coding agent", "agent"]);
 
 export function villagerSlot(agent: Agent): string {
   const role = `${agent.role} ${agent.name}`.toLowerCase();
+  if (role.includes("timekeeper")) return "villager.timekeeper";
   if (role.includes("bard")) return "villager.bard";
   if (role.includes("dryad")) return "villager.dryad";
   if (role.includes("elf mage")) return "villager.elfMage";
@@ -161,6 +163,7 @@ export function villagerSlot(agent: Agent): string {
   if (role.includes("elder") || role.includes("herbal")) return "villager.elder";
   if (role.includes("baker") || role.includes("woman")) return "villager.baker";
   if (role.includes("priest") || role.includes("scribe")) return "villager.priest";
+  if (role.includes("herald") || role.includes("postmaster")) return "villager.herald";
   return "villager.default";
 }
 

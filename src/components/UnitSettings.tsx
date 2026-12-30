@@ -20,8 +20,9 @@ const GROUPS: Array<{ group: SlotGroup; title: string }> = [
   { group: "villager", title: "Villagers" },
 ];
 
-export function UnitSettings() {
+export function UnitSettings({ previews = true }: { previews?: boolean }) {
   const [overrides, setOverrides] = useState(getOverrides);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const sync = () => setOverrides({ ...getOverrides() });
     window.addEventListener(UNIT_OVERRIDES_EVENT, sync);
@@ -31,9 +32,9 @@ export function UnitSettings() {
   const count = Object.keys(overrides).length;
 
   return (
-    <details className="unit-settings">
+    <details className="unit-settings" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary><span>Units &amp; villagers</span><small>{count ? `${count} customised` : "Built-in models"}</small></summary>
-      <div className="unit-settings-body">
+      {open && <div className="unit-settings-body">
         {GROUPS.map(({ group, title }) => (
           <div key={group} style={{ display: "grid", gap: 8 }}>
             <h4>{title}</h4>
@@ -42,7 +43,7 @@ export function UnitSettings() {
               const shown = catalogEntry(value || slot.defaultModel)!;
               return (
                 <label className={`unit-row ${value ? "changed" : ""}`} key={slot.id}>
-                  <Thumb file={shown.file} />
+                  {previews ? <Thumb file={shown.file} /> : <span className="unit-thumb empty" aria-hidden />}
                   <span className="unit-label">{slot.label}</span>
                   <select value={value} onChange={(event) => setSlotOverride(slot.id, event.currentTarget.value || null)}>
                     <option value="">Default ({catalogEntry(slot.defaultModel)!.label})</option>
@@ -57,7 +58,7 @@ export function UnitSettings() {
           <span>Applies to the whole app, all realms. Saved in this browser.</span>
           <button disabled={!count} onClick={() => resetOverrides()}>Reset all</button>
         </div>
-      </div>
+      </div>}
     </details>
   );
 }

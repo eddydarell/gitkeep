@@ -13,7 +13,7 @@
     "windows": [],
     "security": {
       "capabilities": ["desktop-power"],
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' https://opendata-download-metfcst.smhi.se https://photon.komoot.io; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

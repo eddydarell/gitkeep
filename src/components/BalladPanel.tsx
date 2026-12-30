@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, LoaderCircle, Music, X } from "lucide-react";
 import { demoBallad, fetchBallad, recomposeBallad, type Ballad } from "../ballad";
 import { balladSourceLabel } from "../balladLogic";
 import type { Village } from "../types";
 import "./BalladPanel.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface BalladPanelProps {
   village: Village;
@@ -13,6 +14,8 @@ interface BalladPanelProps {
 const sinceLabel = (since: number) => (since > 0 ? `since ${new Date(since).toLocaleString()}` : "recent sessions");
 
 export function BalladPanel({ village, onClose }: BalladPanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose);
   const [ballad, setBallad] = useState<Ballad | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -34,7 +37,7 @@ export function BalladPanel({ village, onClose }: BalladPanelProps) {
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal ballad-modal" role="dialog" aria-modal="true" aria-labelledby="ballad-heading">
+      <section ref={dialog} className="quest-modal ballad-modal" role="dialog" aria-modal="true" aria-labelledby="ballad-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Music size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">PIP THE BARD</span><h2 id="ballad-heading">The Ballad of {village.name}</h2>{ballad && <small>{balladSourceLabel(ballad)}</small>}</div>

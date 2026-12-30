@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { HarnessRegistry, matchVillageDirectory } from "../server/harness/registry.js";
-import { reconcileUniversal } from "../server/opencode.js";
+import { reconcileUniversal, reconcileVillage } from "../server/opencode.js";
 import type { Harness, HarnessSession } from "../server/harness/types.js";
 import { realmName, universalAgents } from "../src/universal.js";
 import { assetForAgent } from "../src/scene/AssetRegistry.js";
@@ -51,6 +51,49 @@ test("OpenCode reconciliation discovers paginated sessions and matches their own
   const result = await reconcileUniversal([], (directory) => matchVillageDirectory(directory, directories), source as never);
   assert.deepEqual(calls, [undefined, "next"]);
   assert.deepEqual(result.map((item) => [item.sessionId, item.villageId, item.state]), [["known", "v1", "working"], ["unknown", undefined, "working"]]);
+});
+
+test("OpenCode pending question forms are attached to the waiting agent", async () => {
+  const formLocations: string[] = [];
+  const permissionLocations: string[] = [];
+  const source = {
+    session: {
+      list: async () => ({ data: [{ id: "session-1", location: { directory: "/one" } }, { id: "session-2", location: { directory: "/two" } }], cursor: {} }),
+      active: async () => ({ "session-1": { type: "running" }, "session-2": { type: "running" } }),
+    },
+    permission: { request: { list: async ({ location }: { location: { directory: string } }) => {
+      permissionLocations.push(location.directory);
+      return { data: location.directory === "/two" ? [{ id: "permission-2", sessionID: "session-2", action: "edit", resources: ["file.ts"] }] : [] };
+    } } },
+    form: { list: async ({ location }: { location: { directory: string } }) => {
+      formLocations.push(location.directory);
+      return { data: location.directory === "/one" ? [{
+      id: "form-1",
+      sessionID: "session-1",
+      title: "May I update the deployment?",
+      fields: [{ key: "decision", type: "string", title: "Choose", options: [{ value: "yes", label: "Approve" }, { value: "no", label: "Reject" }] }],
+      }] : [] };
+    } },
+  };
+  const result = await reconcileUniversal([], () => ({ villageId: "v1" }), source as never);
+  assert.deepEqual(formLocations.sort(), ["/one", "/two"]);
+  assert.deepEqual(permissionLocations.sort(), ["/one", "/two"]);
+  assert.equal(result[0].state, "attention");
+  assert.equal(result[0].question?.formId, "form-1");
+  assert.equal(result[0].question?.title, "May I update the deployment?");
+  assert.deepEqual(result[0].question?.fields.map(({ key, type, title, options }) => [key, type, title, options?.map(({ value, label }) => [value, label])]), [
+    ["decision", "string", "Choose", [["yes", "Approve"], ["no", "Reject"]]],
+  ]);
+  assert.equal(result[1].state, "attention");
+  assert.equal(result[1].permission?.requestId, "permission-2");
+  formLocations.length = 0;
+  permissionLocations.length = 0;
+  await reconcileVillage(villages[0], "/one", "main", [], {
+    ...source,
+    session: { ...source.session, list: async () => ({ data: [{ id: "session-1", location: { directory: "/one" } }], cursor: {} }) },
+  } as never);
+  assert.deepEqual(formLocations, ["/one"]);
+  assert.deepEqual(permissionLocations, ["/one"]);
 });
 
 test("enabled harness discovers unregistered sessions only when requested", async () => {

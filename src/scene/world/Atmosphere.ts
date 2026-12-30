@@ -9,6 +9,7 @@ const SNOW_NIGHT_SKY = new THREE.Color(0x1a2438);
 const STORM_DAY_SKY = new THREE.Color(0x5b656f);
 const STORM_NIGHT_SKY = new THREE.Color(0x060a13);
 const FLASH_SKY = new THREE.Color(0xcad8ff);
+const FOG_COLOR = new THREE.Color(0xb9c5c8);
 
 const smooth = (value: number) => value * value * (3 - 2 * value);
 
@@ -95,7 +96,12 @@ export class Atmosphere {
   /** Storm cloud cover, 0 to 1, and the brightness of a lightning flash; both are set from the weather each frame. */
   rain = 0;
   flash = 0;
+  weatherFog = 0;
+  weatherSnow = 0;
+  cloudCover = 0;
   private snowTarget = 0;
+  private fogLevel = 0;
+  private cloudLevel = 0;
   private readonly snowUniform = { value: 0 };
   private readonly stars: THREE.Points;
   private readonly lanterns: Array<{ light: THREE.PointLight; glow: THREE.Mesh; phase: number }> = [];
@@ -178,7 +184,10 @@ export class Atmosphere {
   update(delta: number, daylight: number, progress: number, phase: "day" | "night", camera: THREE.Camera, focus: THREE.Vector3) {
     this.time += delta;
     this.light += (daylight - this.light) * (1 - Math.exp(-delta * 1.6));
-    this.snow += Math.sign(this.snowTarget - this.snow) * Math.min(Math.abs(this.snowTarget - this.snow), delta * 0.28);
+    this.fogLevel += (this.weatherFog - this.fogLevel) * (1 - Math.exp(-delta * 0.8));
+    this.cloudLevel += (this.cloudCover - this.cloudLevel) * (1 - Math.exp(-delta * 0.5));
+    const snowTarget = Math.max(this.snowTarget, this.weatherSnow);
+    this.snow += Math.sign(snowTarget - this.snow) * Math.min(Math.abs(snowTarget - this.snow), delta * 0.28);
     this.snowUniform.value = smooth(this.snow);
     const d = this.light;
 
@@ -187,7 +196,7 @@ export class Atmosphere {
     else this.background.copy(DUSK_SKY).lerp(DAY_SKY, (d - 0.5) / 0.5);
     this.scratch.copy(SNOW_NIGHT_SKY).lerp(SNOW_SKY, d);
     this.background.lerp(this.scratch, this.snow * 0.55);
-    const gloom = smooth(this.rain);
+    const gloom = Math.max(smooth(this.rain), smooth(this.cloudLevel) * 0.48);
     if (gloom > 0) {
       this.scratch.copy(STORM_NIGHT_SKY).lerp(STORM_DAY_SKY, d);
       this.background.lerp(this.scratch, gloom * 0.85);
@@ -196,8 +205,9 @@ export class Atmosphere {
     (this.scene.background as THREE.Color).copy(this.background);
     const fog = this.scene.fog as THREE.Fog;
     fog.color.copy(this.background);
-    fog.near = 70 - 48 * gloom;
-    fog.far = 150 - 70 * gloom;
+    fog.color.lerp(FOG_COLOR, smooth(this.fogLevel) * 0.7);
+    fog.near = Math.max(5, 70 - 48 * gloom - 42 * smooth(this.fogLevel));
+    fog.far = Math.max(fog.near + 12, 150 - 70 * gloom - 105 * smooth(this.fogLevel));
 
     // Hemisphere ambient light.
     this.hemisphere.color.setHex(0x5f78b8).lerp(this.scratch.setHex(0xe6f3e6), d);

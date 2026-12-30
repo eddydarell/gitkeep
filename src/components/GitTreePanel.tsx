@@ -4,6 +4,7 @@ import { graphWidth, layoutGraph, type GraphRow } from "../gitGraph";
 import type { GitCommit, Village } from "../types";
 import { CommitDetail } from "./CommitDetail";
 import "./GitTree.css";
+import { useModalFocus } from "../useModalFocus";
 
 interface GitTreePanelProps {
   village: Village;
@@ -105,6 +106,8 @@ const TreeRow = memo(function TreeRow({ row, f, width, fresh, onOpen }: TreeRowP
 });
 
 export function GitTreePanel({ village, onClose }: GitTreePanelProps) {
+  const dialog = useRef<HTMLElement>(null);
+  useModalFocus(dialog, onClose, undefined, false);
   const [data, setData] = useState<GitLogPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -215,7 +218,7 @@ export function GitTreePanel({ village, onClose }: GitTreePanelProps) {
 
   return (
     <div className="modal-backdrop quest-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="quest-modal git-modal" role="dialog" aria-modal="true" aria-labelledby="git-heading">
+      <section ref={dialog} className="quest-modal git-modal" role="dialog" aria-modal="true" aria-labelledby="git-heading">
         <header className="quest-header">
           <div className="quest-emblem"><Trees size={20} /></div>
           <div className="quest-header-title"><span className="eyebrow">THE WILLOW’S MEMORY</span><h2 id="git-heading">Git history</h2><small>{village.name}{data?.branch ? ` · on ${data.branch}` : ""}</small></div>

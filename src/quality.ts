@@ -18,6 +18,12 @@ export function parseProfile(value: string | null): QualityProfile {
   return value === "balanced" || value === "performance" || value === "battery" ? value : "auto";
 }
 
+export function powerSourceFromBattery(charging: boolean, level: number): PowerSource {
+  // shortcut: full-and-charging is ambiguous, so use Balanced until a reliable native source is available.
+  if (charging && level === 1) return "unknown";
+  return charging ? "plugged-in" : "battery";
+}
+
 export function baseQuality(profile: QualityProfile, power: PowerSource): { fps: number; level: QualityLevel } {
   if (profile === "performance" || (profile === "auto" && power === "plugged-in")) return { fps: 60, level: "high" };
   if (profile === "battery" || (profile === "auto" && power === "battery")) return { fps: 30, level: "low" };

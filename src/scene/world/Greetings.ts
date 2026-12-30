@@ -4,7 +4,7 @@ import type { AnimRig } from "../actors/AnimRig";
 import { aimBone } from "../agents/poses";
 import type { Vec2 } from "../nav/NavGrid";
 
-export type GreetKind = "wave" | "santa";
+export type GreetKind = "wave" | "santa" | "chat" | "nod";
 
 export interface GreetState {
   kind: GreetKind;
@@ -14,7 +14,7 @@ export interface GreetState {
   up: boolean;
 }
 
-export const GREET_SECONDS: Record<GreetKind, number> = { wave: 2.8, santa: 4.4 };
+export const GREET_SECONDS: Record<GreetKind, number> = { wave: 2.8, santa: 4.4, chat: 7, nod: 1.8 };
 
 const EASE_IN = 0.3;
 const EASE_OUT = 0.35;
@@ -25,14 +25,14 @@ export function canGreet(actor: Actor): boolean {
 }
 
 /** Stops the actor, turns them toward the camera and starts the wave (or Santa's celebration). */
-export function beginGreeting(actor: Actor, kind: GreetKind, now: number, look: Vec2, loco: Locomotion) {
+export function beginGreeting(actor: Actor, kind: GreetKind, now: number, look: Vec2, loco: Locomotion, duration = GREET_SECONDS[kind]) {
   loco.stop(actor);
   actor.faceTarget = { x: look.x, z: look.z };
-  actor.greet = { kind, startedAt: now, until: now + GREET_SECONDS[kind], up: false };
+  actor.greet = { kind, startedAt: now, until: now + duration, up: false };
   actor.nextDecisionAt = Math.max(actor.nextDecisionAt, actor.greet.until + 0.6);
 }
 
-function endGreeting(actor: Actor) {
+export function endGreeting(actor: Actor) {
   actor.greet = undefined;
   actor.faceTarget = null;
   actor.tilt.position.y = 0;
@@ -88,7 +88,7 @@ export function aimArm(rig: AnimRig, side: "left" | "right", upper: [number, num
   aimBone(forearm, hand, direction.set(fore[0] * sign, fore[1], fore[2]).normalize().applyQuaternion(facing), weight);
 }
 
-/** Raises the arm(s) and waves. Applied after the animation mixer has run for the frame. */
+/** Raises the arm(s) and waves, chats with gestures and head nods, or nods in greeting. */
 export function applyGreetingPose(actor: Actor, now: number) {
   const state = actor.greet;
   const rig = actor.rig;
@@ -97,10 +97,26 @@ export function applyGreetingPose(actor: Actor, now: number) {
   const weight = Math.min(1, age / EASE_IN, (state.until - now) / EASE_OUT);
   if (weight <= 0.001) return;
   actor.tilt.getWorldQuaternion(facing);
+  const neck = rig.bone("neck");
+  const head = rig.bone("head");
+  if (state.kind === "chat") {
+    if (neck && head) {
+      const nod = Math.max(0, Math.sin(age * 3.1 + actor.phase));
+      aimBone(neck, head, direction.set(0.06 * Math.sin(age * 1.8), 0.95, 0.24 + 0.12 * nod).normalize().applyQuaternion(facing), weight * 0.85);
+    }
+    const gesture = weight * (0.4 + 0.3 * Math.sin(age * 2.2 + actor.phase));
+    aimArm(rig, "right", [0.38, 0.34, 0.42], [0.12 + 0.24 * Math.sin(age * 2.4), 0.78, 0.4], gesture);
+    return;
+  }
+  if (state.kind === "nod") {
+    if (neck && head) {
+      const dip = 0.5 + 0.5 * Math.sin(age * Math.PI * 2 * 1.1);
+      aimBone(neck, head, direction.set(0.05, 0.92, 0.28 + 0.26 * dip).normalize().applyQuaternion(facing), weight * 0.9);
+    }
+    return;
+  }
   const swing = Math.sin(age * Math.PI * 2 * 2.6);
   aimArm(rig, "right", [0.75, 0.6, 0.1], [0.12 + 0.65 * swing, 1, 0.05], weight);
   if (state.kind === "santa") aimArm(rig, "left", [0.75, 0.6, 0.1], [0.12 - 0.65 * swing, 1, 0.05], weight);
-  const neck = rig.bone("neck");
-  const head = rig.bone("head");
   if (neck && head) aimBone(neck, head, direction.set(0.08 * swing, 0.95, 0.3).normalize().applyQuaternion(facing), weight * 0.8);
 }

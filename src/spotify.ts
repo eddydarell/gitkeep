@@ -72,13 +72,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-export async function fetchLyrics(track: SpotifyTrack): Promise<LyricsResult | null> {
+export async function fetchLyrics(track: SpotifyTrack, signal?: AbortSignal): Promise<LyricsResult | null> {
   const artist = track.artists[0]?.name;
   if (!artist) return null;
   const query = new URLSearchParams({ track: track.name, artist, duration: String(Math.round(track.duration_ms / 1000)) });
   if (track.album?.name) query.set("album", track.album.name);
   try {
-    return (await request<{ lyrics: LyricsResult | null }>(`/api/spotify/lyrics?${query.toString()}`)).lyrics;
+    return (await request<{ lyrics: LyricsResult | null }>(`/api/spotify/lyrics?${query.toString()}`, { signal })).lyrics;
   } catch {
     return null;
   }
